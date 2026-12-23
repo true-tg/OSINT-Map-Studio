@@ -1,217 +1,147 @@
-/* Контейнер HUD поверх карти (не блокує керування картою) /
-.hud-overlay {
-position: absolute;
-inset: 0;
-pointer-events: none;
-z-index: 10;
-display: flex;
-flex-direction: column;
-justify-content: space-between;
-padding: 3.2% 3.5%;
-/ Адаптивне масштабування тексту відносно контейнера */
-font-size: clamp(10px, 1.45cqh, 22px);
-}
+/**
+ * hudManager.js — Керування інфографічним шаром (HUD) поверх карти
+ * Включає автоматичну легенду, журнал активних бортів та синхронізацію субтитрів.
+ */
 
-/* Приховування контролів MapLibre для чистоти кадру */
-.maplibregl-ctrl-bottom-right,
-.maplibregl-ctrl-bottom-left {
-display: none !important;
-}
+import { formatMinutesHHMM, formatMinutesHHMMSS } from './timelineEngine.js';
+import { WEAPON_STYLES } from './renderer.js';
 
-/* Лівий верхній кут */
-.hud-top-left {
-display: flex;
-flex-direction: column;
-align-items: flex-start;
-max-width: 65%;
-text-shadow: 0 2px 12px rgba(0, 0, 0, 0.85);
-}
+export class HudManager {
+  constructor() {
+    this.el = {
+      title: document.getElementById('hud-title'),
+      date: document.getElementById('hud-date'),
+      clock: document.getElementById('hud-clock'),
+      subtitles: document.getElementById('hud-subtitles'),
+      watermarkImg: document.getElementById('hud-watermark-img'),
+      watermarkText: document.getElementById('hud-watermark-text'),
+      legend: document.getElementById('hud-legend'),
+      activeLog: document.getElementById('hud-active-log'),
+      timeReadout: document.getElementById('timeline-time-readout'),
+    };
 
-.hud-title {
-font-family: var(--font-sans);
-font-weight: 800;
-font-size: 2.05em;
-line-height: 1.1;
-color: #FFFFFF;
-letter-spacing: -0.02em;
-margin-bottom: 0.2em;
-}
+    this.manualSubtitlesOverride = false;
+    this._lastLegendKey = '';
+    this._lastLogKey = '';
+    this._lastSubtitle = '';
+  }
 
-.hud-date {
-font-family: var(--font-sans);
-font-weight: 700;
-font-size: 1.15em;
-color: #E53935;
-letter-spacing: 0.01em;
-margin-bottom: 0.35em;
-}
+  bindInspectorControls() {
+    const inputTitle = document.getElementById('input-event-title');
+    const inputDate = document.getElementById('input-event-date');
+    const inputSubtitles = document.getElementById('input-subtitles');
+    const inputWatermark = document.getElementById('input-watermark');
+    const toggleMono = document.getElementById('toggle-watermark-mono');
+    const toggleLogoMode = document.getElementById('toggle-watermark-mode');
+    const toggleLegend = document.getElementById('toggle-legend');
+    const toggleActiveLog = document.getElementById('toggle-active-log');
+    const toggleSubtitles = document.getElementById('toggle-subtitles');
 
-.hud-clock {
-font-family: var(--font-mono);
-font-variant-numeric: tabular-nums;
-font-weight: 700;
-font-size: 3.1em;
-line-height: 1;
-color: #FFFFFF;
-letter-spacing: -0.03em;
-margin-bottom: 0.45em;
-}
+    inputTitle?.addEventListener('input', (e) => {
+      this.el.title.textContent = e.target.value;
+    });
 
-/* Журнал активних бортів */
-.hud-active-log {
-display: flex;
-flex-direction: column;
-gap: 0.35em;
-}
+    inputDate?.addEventListener('input', (e) => {
+      this.el.date.textContent = e.target.value;
+    });
 
-.log-item {
-display: inline-flex;
-align-items: center;
-gap: 0.45em;
-background: rgba(11, 13, 16, 0.72);
-border-left: 2.5px solid #E53935;
-backdrop-filter: blur(6px);
-padding: 0.3em 0.65em;
-border-radius: 0 4px 4px 0;
-font-size: 0.85em;
-color: #E2E8F0;
-}
+    inputSubtitles?.addEventListener('input', (e) => {
+      this.manualSubtitlesOverride = e.target.value.trim().length > 0;
+      this.el.subtitles.textContent = e.target.value;
+    });
 
-.log-time {
-font-family: var(--font-mono);
-font-variant-numeric: tabular-nums;
-font-weight: 700;
-color: #F87171;
-}
+    inputWatermark?.addEventListener('input', (e) => {
+      this.el.watermarkText.textContent = e.target.value;
+    });
 
-.log-unit {
-font-weight: 700;
-color: #FFFFFF;
-}
+    toggleMono?.addEventListener('change', (e) => {
+      this.el.watermarkImg.classList.toggle('mono-white', e.target.checked);
+    });
 
-.log-sep {
-color: #4B5563;
-}
+    toggleLogoMode?.addEventListener('change', (e) => {
+      const showImg = e.target.checked;
+      this.el.watermarkImg.style.display = showImg ? 'block' : 'none';
+      this.el.watermarkText.style.display = showImg ? 'none' : 'block';
+    });
 
-.log-base {
-color: #94A3B8;
-}
+    toggleLegend?.addEventListener('change', (e) => {
+      this.el.legend.style.display = e.target.checked ? 'flex' : 'none';
+    });
 
-/* Ліва середня частина: Легенда */
-.hud-legend {
-position: absolute;
-left: 3.5%;
-top: 50%;
-transform: translateY(-20%);
-background: rgba(11, 13, 16, 0.68);
-border: 1px solid rgba(255, 255, 255, 0.08);
-backdrop-filter: blur(8px);
-padding: 0.75em 0.9em;
-border-radius: 6px;
-display: flex;
-flex-direction: column;
-gap: 0.45em;
-}
+    toggleActiveLog?.addEventListener('change', (e) => {
+      this.el.activeLog.style.display = e.target.checked ? 'flex' : 'none';
+    });
 
-.legend-title {
-font-size: 0.65em;
-font-weight: 700;
-letter-spacing: 0.08em;
-color: #94A3B8;
-margin-bottom: 0.15em;
-}
+    toggleSubtitles?.addEventListener('change', (e) => {
+      this.el.subtitles.parentElement.style.display = e.target.checked
+        ? 'block'
+        : 'none';
+    });
+  }
 
-.legend-item {
-display: flex;
-align-items: center;
-gap: 0.6em;
-font-size: 0.78em;
-font-weight: 500;
-color: #E2E8F0;
-}
+  updateClock(currentMinute) {
+    this.el.clock.textContent = formatMinutesHHMM(currentMinute);
+    if (this.el.timeReadout) {
+      this.el.timeReadout.textContent = formatMinutesHHMMSS(currentMinute);
+    }
+  }
 
-.legend-line {
-width: 1.8em;
-height: 2.5px;
-background-color: var(--line-color);
-border-radius: 2px;
-box-shadow: 0 0 8px var(--line-color);
-}
+  /**
+   * Автоматичне оновлення легенди, активних бортів та субтитрів
+   */
+  updateDynamicState(currentMinute, activeTypesSet, activeAircraftList, scenario) {
+    // 1. Динамічна легенда (показуємо лише типи ракет, які зараз у повітрі / нещодавно летіли)
+    const typesArr = Array.from(activeTypesSet || []);
+    const legendKey = typesArr.join('|');
+    if (legendKey !== this._lastLegendKey && this.el.legend) {
+      this._lastLegendKey = legendKey;
+      if (typesArr.length === 0) {
+        this.el.legend.style.opacity = '0.35';
+      } else {
+        this.el.legend.style.opacity = '1';
+        this.el.legend.innerHTML =
+          '<div class="legend-title">АКТИВНІ ТИПИ ОЗБРОЄННЯ</div>' +
+          typesArr
+            .map((type) => {
+              const st = WEAPON_STYLES[type];
+              if (!st) return '';
+              return `
+                <div class="legend-item">
+                  <span class="legend-line" style="--line-color: ${st.color}; box-shadow: 0 0 8px ${st.glow};"></span>
+                  <span class="legend-label">${st.label}</span>
+                </div>`;
+            })
+            .join('');
+      }
+    }
 
-/* Лівий нижній кут: Субтитри */
-.hud-subtitles-wrap {
-max-width: 72%;
-z-index: 2;
-}
+    // 2. Журнал активних бортів під годинником
+    const logKey = (activeAircraftList || []).map((a) => `${a.time}-${a.unit}`).join('|');
+    if (logKey !== this._lastLogKey && this.el.activeLog) {
+      this._lastLogKey = logKey;
+      this.el.activeLog.innerHTML = (activeAircraftList || [])
+        .map(
+          (a) => `
+          <div class="log-item">
+            <span class="log-time">${a.time}</span>
+            <span class="log-unit">${a.unit}</span>
+            <span class="log-sep">|</span>
+            <span class="log-base">${a.base}</span>
+          </div>`
+        )
+        .join('');
+    }
 
-.hud-subtitles {
-display: inline-block;
-background: rgba(11, 13, 16, 0.78);
-border: 1px solid rgba(255, 255, 255, 0.1);
-backdrop-filter: blur(10px);
-color: #FFFFFF;
-font-family: var(--font-sans);
-font-size: 1.05em;
-font-weight: 500;
-line-height: 1.4;
-padding: 0.55em 0.9em;
-border-radius: 6px;
-box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-}
-
-/* Правий нижній кут: Вотермарка */
-.hud-watermark {
-position: absolute;
-right: 3.5%;
-bottom: 3.2%;
-display: flex;
-align-items: center;
-justify-content: flex-end;
-opacity: 0.88;
-}
-
-.watermark-img {
-height: 2.5em;
-width: auto;
-object-fit: contain;
-display: block;
-}
-
-/* Біла монохромна версія логотипа */
-.watermark-img.mono-white {
-filter: brightness(0) invert(1);
-}
-
-.watermark-text {
-display: none;
-font-family: var(--font-sans);
-font-weight: 800;
-font-size: 1.05em;
-letter-spacing: 0.08em;
-color: rgba(255, 255, 255, 0.85);
-text-shadow: 0 2px 8px rgba(0, 0, 0, 0.8);
-}
-
-/* Адаптація HUD для вертикального формату 9:16 */
-.stage-container.aspect-9-16 .hud-overlay {
-padding: 6% 5%;
-}
-
-.stage-container.aspect-9-16 .hud-top-left {
-max-width: 95%;
-}
-
-.stage-container.aspect-9-16 .hud-legend {
-top: 62%;
-left: 5%;
-}
-
-.stage-container.aspect-9-16 .hud-subtitles-wrap {
-max-width: 90%;
-margin-bottom: 10%;
-}
-
-.stage-container.aspect-9-16 .hud-watermark {
-right: 5%;
-bottom: 3%;
+    // 3. Автоматичні субтитри відповідно до часу симуляції
+    if (!this.manualSubtitlesOverride && scenario?.subtitles) {
+      const currentSub = scenario.subtitles.find(
+        (s) => currentMinute >= s.start && currentMinute < s.end
+      );
+      const text = currentSub ? currentSub.text : '';
+      if (text !== this._lastSubtitle && this.el.subtitles) {
+        this._lastSubtitle = text;
+        this.el.subtitles.textContent = text;
+      }
+    }
+  }
 }
