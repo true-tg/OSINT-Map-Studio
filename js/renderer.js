@@ -1,83 +1,76 @@
-/**
- * renderer.js — Високопродуктивний Canvas-шар поверх карти MapLibre
- * Малює траєкторії зі світінням, градієнтним загасанням, векторні іконки
- * літаків (повернуті за курсом), пускові установки та ефекти влучань.
- */
-
-import {
-  buildSmoothArcLengthPath,
-  expandGroupObject,
-  samplePathAtProgress,
-  slicePathToProgress,
-} from './pathMath.js';
-
-// Палітра та стилізація для кожного типу об'єктів
-export const WEAPON_STYLES = {
-  kh22: {
-    label: 'КР Х-22/32',
-    color: '#E0F2FE',
-    glow: '#38BDF8',
-    width: 2.5,
-    shadowBlur: 12,
-    headRadius: 3.2,
-  },
-  ballistic48n6: {
-    label: 'БР 48Н6 / Іскандер-М',
-    color: '#3B82F6',
-    glow: '#2563EB',
-    width: 2.6,
-    shadowBlur: 14,
-    headRadius: 3.5,
-  },
-  zircon: {
-    label: 'ГКР 3М22 «Циркон»',
-    color: '#FF5722',
-    glow: '#F44336',
-    width: 3.0,
-    shadowBlur: 16,
-    headRadius: 4.0,
-  },
-  onyx: {
-    label: 'ПКР П-800 «Онікс»',
-    color: '#FBBF24',
-    glow: '#F59E0B',
-    width: 2.5,
-    shadowBlur: 12,
-    headRadius: 3.2,
-  },
-  kh101: {
-    label: 'КР Х-101 / Х-69',
-    color: '#FB923C',
-    glow: '#EA580C',
-    width: 2.4,
-    shadowBlur: 11,
-    headRadius: 3.0,
-  },
-  shahed: {
-    label: 'БпЛА «Shahed»',
-    color: 'rgba(255, 255, 255, 0.72)',
-    glow: 'rgba(255, 255, 255, 0.35)',
-    width: 1.2,
-    shadowBlur: 4,
-    headRadius: 2.1,
-  },
+export const OBJECT_STYLES = {
+  tu22m3: { label: 'Ту-22М3', category: 'aircraft', color: '#E2E8F0', glow: '#94A3B8', width: 1.4, blur: 6 },
+  tu95ms: { label: 'Ту-95МС', category: 'aircraft', color: '#E2E8F0', glow: '#94A3B8', width: 1.4, blur: 6 },
+  bastion: { label: 'БРК «Бастіон»', category: 'missile', color: '#FBBF24', glow: '#F59E0B', width: 2.5, blur: 12 },
+  kh22: { label: 'КР Х-22/32', category: 'missile', color: '#E0F2FE', glow: '#38BDF8', width: 2.6, blur: 14 },
+  s400: { label: 'БР С-400', category: 'missile', color: '#3B82F6', glow: '#2563EB', width: 2.6, blur: 14 },
+  kh101: { label: 'КР Х-101', category: 'missile', color: '#FB923C', glow: '#EA580C', width: 2.4, blur: 12 },
+  zircon: { label: 'ГКР «Циркон»', category: 'missile', color: '#FF5722', glow: '#F44336', width: 3.0, blur: 16 },
+  shahed: { label: 'БпЛА «Shahed»', category: 'missile', color: 'rgba(255,255,255,0.75)', glow: 'rgba(255,255,255,0.35)', width: 1.3, blur: 4 },
 };
 
+function catmullRom(p0, p1, p2, p3, t) {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return [
+    0.5 * (2 * p1[0] + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3),
+    0.5 * (2 * p1[1] + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3),
+  ];
+}
+
+function buildSmoothPath(waypoints, samples = 22) {
+  if (!waypoints || waypoints.length < 2) return waypoints || [];
+  if (waypoints.length === 2) {
+    const [a, b] = waypoints;
+    const pts = [];
+    for (let i = 0; i <= samples; i++) {
+      const t = i / samples;
+      pts.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+    }
+    return pts;
+  }
+  const out = [];
+  for (let i = 0; i < waypoints.length - 1; i++) {
+    const p0 = waypoints[Math.max(0, i - 1)];
+    const p1 = waypoints[i];
+    const p2 = waypoints[i + 1];
+    const p3 = waypoints[Math.min(waypoints.length - 1, i + 2)];
+    for (let s = 0; s < samples; s++) out.push(catmullRom(p0, p1, p2, p3, s / samples));
+  }
+  out.push(waypoints[waypoints.length - 1]);
+  return out;
+}
+
+function expandFanPaths(obj) {
+  const count = Math.max(1, Math.min(20, Number(obj.count) || 1));
+  const spread = obj.type === 'shahed' ? 0.55 : 0.28;
+  const basePts = obj.waypoints;
+  const results = [];
+
+  for (let i = 0; i < count; i++) {
+    const norm = count === 1 ? 0 : (i / (count - 1)) * 2 - 1;
+    const shifted = basePts.map((pt, idx) => {
+      if (idx === 0) return pt;
+      const isLast = idx === basePts.length - 1;
+      const factor = isLast ? 0.1 : 1;
+      const prev = basePts[idx - 1];
+      const dx = pt[0] - prev[0];
+      const dy = pt[1] - prev[1];
+      const len = Math.hypot(dx, dy) || 1;
+      return [pt[0] + (-dy / len) * norm * spread * factor, pt[1] + (dx / len) * norm * spread * factor];
+    });
+    results.push({ points: buildSmoothPath(shifted, 20), stagger: i * 0.25 });
+  }
+  return results;
+}
+
 export class SimulationRenderer {
-  /**
-   * @param {string} canvasId
-   * @param {import('./mapEngine.js').MapEngine} mapEngine
-   */
   constructor(canvasId, mapEngine) {
     this.canvas = document.getElementById(canvasId);
     this.ctx = this.canvas.getContext('2d');
     this.mapEngine = mapEngine;
-
-    this.scenario = null;
-    this.compiledAircraft = [];
-    this.compiledMissiles = [];
-    this.launchers = [];
-
+    this.width = 1;
+    this.height = 1;
     this.resize();
   }
 
@@ -85,327 +78,205 @@ export class SimulationRenderer {
     if (!this.canvas || !this.canvas.parentElement) return;
     const rect = this.canvas.parentElement.getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-
     this.width = Math.max(1, Math.floor(rect.width));
     this.height = Math.max(1, Math.floor(rect.height));
-
     this.canvas.width = Math.floor(this.width * dpr);
     this.canvas.height = Math.floor(this.height * dpr);
-    this.canvas.style.width = `${this.width}px`;
-    this.canvas.style.height = `${this.height}px`;
-
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
-  loadScenario(scenario) {
-    this.scenario = scenario;
-    this.launchers = scenario.launchers || [];
-
-    this.compiledAircraft = (scenario.aircraft || []).map((ac) => ({
-      ...ac,
-      path: buildSmoothArcLengthPath(ac.waypoints, 28),
-    }));
-
-    this.compiledMissiles = [];
-    (scenario.missiles || []).forEach((m) => {
-      const expanded = expandGroupObject(m);
-      this.compiledMissiles.push(...expanded);
-    });
-  }
-
-  /**
-   * Головний метод перемальовки кадру
-   * @param {number} currentMinute - Поточний час симуляції у хвилинах
-   * @returns {{activeTypes: Set<string>, activeAircraft: Array}}
-   */
-  render(currentMinute) {
+  render(objects, currentMinute, drawingPoints = [], drawingType = null) {
     const ctx = this.ctx;
     const map = this.mapEngine.map;
-    if (!ctx || !map) return { activeTypes: new Set(), activeAircraft: [] };
+    if (!ctx || !map) return { activeTypes: new Set(), activeLogs: [] };
 
     ctx.clearRect(0, 0, this.width, this.height);
-
     const activeTypes = new Set();
-    const activeAircraft = [];
+    const activeLogs = [];
 
-    // 1. Рендер наземних пускових установок
-    this.launchers.forEach((launcher) => {
-      if (currentMinute >= launcher.activeFrom && currentMinute <= launcher.activeUntil) {
-        this._drawLauncher(ctx, map, launcher, currentMinute);
+    objects.forEach((obj) => {
+      const style = OBJECT_STYLES[obj.type] || OBJECT_STYLES.kh101;
+      const start = Number(obj.startTime);
+      const duration = Math.max(1, Number(obj.duration) || 10);
+      const end = start + duration;
+      const fadeOut = 10;
+
+      if (currentMinute < start) return;
+      const postEnd = currentMinute - end;
+      if (style.category === 'missile' && postEnd > fadeOut) return;
+      if (style.category === 'aircraft' && currentMinute > end + 2) return;
+
+      activeTypes.add(obj.type);
+
+      if (style.category === 'aircraft') {
+        const progress = Math.min(1, Math.max(0, (currentMinute - start) / duration));
+        this._drawAircraft(ctx, map, obj, progress, style);
+        const hh = String(Math.floor(start / 60) % 24).padStart(2, '0');
+        const mm = String(Math.floor(start % 60)).padStart(2, '0');
+        activeLogs.push({ time: `${hh}:${mm}`, label: obj.label });
+      } else {
+        expandFanPaths(obj).forEach((sub) => {
+          const sTime = start + sub.stagger;
+          const eTime = sTime + duration;
+          if (currentMinute < sTime) return;
+          const pEnd = currentMinute - eTime;
+          if (pEnd > fadeOut) return;
+
+          const progress = Math.min(1, (currentMinute - sTime) / duration);
+          const alpha = pEnd > 0 ? Math.max(0, 1 - pEnd / fadeOut) : 1;
+          this._drawMissile(ctx, map, sub.points, progress, alpha, style);
+
+          if (pEnd >= 0 && pEnd <= 4.0 && obj.type !== 'shahed') {
+            this._drawImpact(ctx, map, sub.points[sub.points.length - 1], pEnd);
+          }
+        });
       }
     });
 
-    // 2. Рендер траєкторій ракет та БпЛА
-    this.compiledMissiles.forEach((m) => {
-      if (currentMinute < m.startTime) return;
-      const postEnd = currentMinute - m.endTime;
-      if (postEnd > m.fadeOutMinutes) return;
-
-      activeTypes.add(m.type);
-
-      const style = WEAPON_STYLES[m.type] || WEAPON_STYLES.kh101;
-      const progress = Math.min(1, (currentMinute - m.startTime) / (m.endTime - m.startTime));
-      const opacity = postEnd > 0 ? Math.max(0, 1 - postEnd / m.fadeOutMinutes) : 1;
-
-      this._drawMissileTrail(ctx, map, m, progress, opacity, style);
-
-      // Ефект влучання (пульсуючі кільця та червоне світіння)
-      if (postEnd >= 0 && postEnd <= 4.5 && m.type !== 'shahed') {
-        this._drawImpactEffect(ctx, map, m.targetCoords, postEnd);
-      }
-    });
-
-    // 3. Рендер авіації поверх шлейфів
-    this.compiledAircraft.forEach((ac) => {
-      if (currentMinute < ac.startTime || currentMinute > ac.endTime) return;
-
-      const progress = (currentMinute - ac.startTime) / (ac.endTime - ac.startTime);
-      this._drawAircraft(ctx, map, ac, progress, currentMinute);
-
-      activeAircraft.push({
-        time: ac.logTime,
-        unit: ac.label,
-        base: ac.base,
+    if (drawingPoints.length > 0 && drawingType) {
+      const style = OBJECT_STYLES[drawingType] || OBJECT_STYLES.kh101;
+      const screenPts = drawingPoints.map((c) => map.project(c));
+      ctx.save();
+      ctx.strokeStyle = style.color;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(screenPts[0].x, screenPts[0].y);
+      for (let i = 1; i < screenPts.length; i++) ctx.lineTo(screenPts[i].x, screenPts[i].y);
+      ctx.stroke();
+      screenPts.forEach((p) => {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+        ctx.fill();
       });
-    });
+      ctx.restore();
+    }
 
-    return { activeTypes, activeAircraft };
+    return { activeTypes, activeLogs };
   }
 
-  _drawMissileTrail(ctx, map, missile, progress, globalAlpha, style) {
-    const geoSlice = slicePathToProgress(missile.path, progress);
-    if (geoSlice.length < 2) return;
+  _drawMissile(ctx, map, pts, progress, alpha, style) {
+    const count = Math.max(2, Math.floor(pts.length * progress));
+    const slice = pts.slice(0, count);
+    if (slice.length < 2) return;
 
-    const screenPts = geoSlice.map((lngLat) => map.project(lngLat));
+    const screenPts = slice.map((c) => map.project(c));
     const startPt = screenPts[0];
     const headPt = screenPts[screenPts.length - 1];
 
     ctx.save();
-    ctx.globalAlpha = globalAlpha;
+    ctx.globalAlpha = alpha;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // Градієнт прозорості від точки пуску (0.15) до голови ракети (1.0)
     const grad = ctx.createLinearGradient(startPt.x, startPt.y, headPt.x, headPt.y);
-    grad.addColorStop(0, this._withAlpha(style.glow, 0.12));
-    grad.addColorStop(0.55, this._withAlpha(style.color, 0.65));
-    grad.addColorStop(1, style.color);
+    grad.addColorStop(0, 'rgba(255,255,255,0.08)');
+    grad.addColorStop(0.55, style.color);
+    grad.addColorStop(1, '#FFFFFF');
 
     ctx.strokeStyle = grad;
     ctx.lineWidth = style.width;
     ctx.shadowColor = style.glow;
-    ctx.shadowBlur = style.shadowBlur;
+    ctx.shadowBlur = style.blur;
 
     ctx.beginPath();
     ctx.moveTo(screenPts[0].x, screenPts[0].y);
-    for (let i = 1; i < screenPts.length; i++) {
-      ctx.lineTo(screenPts[i].x, screenPts[i].y);
-    }
+    for (let i = 1; i < screenPts.length; i++) ctx.lineTo(screenPts[i].x, screenPts[i].y);
     ctx.stroke();
 
-    // Голова ракети (поки вона ще летить)
     if (progress < 1) {
       ctx.fillStyle = '#FFFFFF';
-      ctx.shadowColor = style.glow;
-      ctx.shadowBlur = style.shadowBlur + 4;
       ctx.beginPath();
-      ctx.arc(headPt.x, headPt.y, style.headRadius, 0, Math.PI * 2);
+      ctx.arc(headPt.x, headPt.y, style.width + 1, 0, Math.PI * 2);
       ctx.fill();
     }
-
     ctx.restore();
   }
 
-  _drawImpactEffect(ctx, map, lngLat, elapsedMinutes) {
-    const pt = map.project(lngLat);
-    const t = Math.min(1, elapsedMinutes / 4.5);
-
+  _drawImpact(ctx, map, coords, elapsed) {
+    const pt = map.project(coords);
+    const t = Math.min(1, elapsed / 4.0);
     ctx.save();
-
-    // Червоне радіальне світіння в центрі
-    const coreRadius = 26 * (1 - t * 0.55);
-    const radGrad = ctx.createRadialGradient(pt.x, pt.y, 1, pt.x, pt.y, coreRadius);
-    radGrad.addColorStop(0, `rgba(255, 255, 255, ${(1 - t) * 0.85})`);
-    radGrad.addColorStop(0.3, `rgba(239, 68, 68, ${(1 - t) * 0.65})`);
-    radGrad.addColorStop(1, 'rgba(239, 68, 68, 0)');
-    ctx.fillStyle = radGrad;
+    const r = 24 * (1 - t * 0.5);
+    const g = ctx.createRadialGradient(pt.x, pt.y, 1, pt.x, pt.y, r);
+    g.addColorStop(0, `rgba(255,255,255,${(1 - t) * 0.8})`);
+    g.addColorStop(0.4, `rgba(239,68,68,${(1 - t) * 0.65})`);
+    g.addColorStop(1, 'rgba(239,68,68,0)');
+    ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.arc(pt.x, pt.y, coreRadius, 0, Math.PI * 2);
+    ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
     ctx.fill();
 
-    // Розбіжні пульсуючі кільця (#EF4444)
-    for (let i = 0; i < 2; i++) {
-      const waveT = (t + i * 0.35) % 1;
-      const ringRadius = 6 + waveT * 36;
-      const ringAlpha = (1 - waveT) * (1 - t * 0.7) * 0.9;
-      ctx.strokeStyle = `rgba(239, 68, 68, ${ringAlpha})`;
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.arc(pt.x, pt.y, ringRadius, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
+    const wave = 6 + t * 34;
+    ctx.strokeStyle = `rgba(239,68,68,${(1 - t) * 0.9})`;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, wave, 0, Math.PI * 2);
+    ctx.stroke();
     ctx.restore();
   }
 
-  _drawAircraft(ctx, map, ac, progress, currentMinute) {
-    // 1. Тонка пунктирна лінія пройденого маршруту
-    const geoSlice = slicePathToProgress(ac.path, progress);
-    if (geoSlice.length >= 2) {
-      const screenPts = geoSlice.map((lngLat) => map.project(lngLat));
+  _drawAircraft(ctx, map, obj, progress, style) {
+    const pts = buildSmoothPath(obj.waypoints, 24);
+    const idx = Math.min(pts.length - 2, Math.max(0, Math.floor((pts.length - 1) * progress)));
+    const slice = pts.slice(0, idx + 1).map((c) => map.project(c));
+
+    if (slice.length >= 2) {
       ctx.save();
-      ctx.strokeStyle = 'rgba(100, 116, 139, 0.7)';
+      ctx.strokeStyle = 'rgba(148,163,184,0.6)';
       ctx.lineWidth = 1.2;
       ctx.setLineDash([4, 4]);
       ctx.beginPath();
-      ctx.moveTo(screenPts[0].x, screenPts[0].y);
-      for (let i = 1; i < screenPts.length; i++) {
-        ctx.lineTo(screenPts[i].x, screenPts[i].y);
-      }
+      ctx.moveTo(slice[0].x, slice[0].y);
+      for (let i = 1; i < slice.length; i++) ctx.lineTo(slice[i].x, slice[i].y);
       ctx.stroke();
       ctx.restore();
     }
 
-    // 2. Позиція та кут повороту літака (обчислення через екранні координати)
-    const sampleCurr = samplePathAtProgress(ac.path, progress);
-    const sampleNext = samplePathAtProgress(ac.path, Math.min(1, progress + 0.01));
-    const ptCurr = map.project(sampleCurr.lngLat);
-    const ptNext = map.project(sampleNext.lngLat);
-    const screenAngle = Math.atan2(ptNext.y - ptCurr.y, ptNext.x - ptCurr.x);
+    const pCurr = map.project(pts[idx]);
+    const pNext = map.project(pts[idx + 1]);
+    const angle = Math.atan2(pNext.y - pCurr.y, pNext.x - pCurr.x);
 
-    // 3. Білий векторний силует літака
     ctx.save();
-    ctx.translate(ptCurr.x, ptCurr.y);
-    ctx.rotate(screenAngle + Math.PI / 2);
-
+    ctx.translate(pCurr.x, pCurr.y);
+    ctx.rotate(angle + Math.PI / 2);
     ctx.fillStyle = '#FFFFFF';
-    ctx.shadowColor = 'rgba(255, 255, 255, 0.55)';
+    ctx.shadowColor = style.glow;
     ctx.shadowBlur = 8;
-
     ctx.beginPath();
-    ctx.moveTo(0, -10); // ніс
+    ctx.moveTo(0, -10);
     ctx.lineTo(2.2, -3);
-    ctx.lineTo(11, 2.5); // праве крило
-    ctx.lineTo(10.5, 4.5);
-    ctx.lineTo(2.2, 2);
+    ctx.lineTo(10, 2);
+    ctx.lineTo(9.5, 4);
+    ctx.lineTo(2, 1.8);
     ctx.lineTo(2, 7.5);
-    ctx.lineTo(5.5, 10); // правий стабілізатор
-    ctx.lineTo(5, 11.2);
-    ctx.lineTo(0, 9.5);
-    ctx.lineTo(-5, 11.2);
-    ctx.lineTo(-5.5, 10); // лівий стабілізатор
+    ctx.lineTo(5, 10);
+    ctx.lineTo(0, 8.8);
+    ctx.lineTo(-5, 10);
     ctx.lineTo(-2, 7.5);
-    ctx.lineTo(-2.2, 2);
-    ctx.lineTo(-10.5, 4.5);
-    ctx.lineTo(-11, 2.5); // ліве крило
+    ctx.lineTo(-2, 1.8);
+    ctx.lineTo(-9.5, 4);
+    ctx.lineTo(-10, 2);
     ctx.lineTo(-2.2, -3);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
 
-    // 4. Біла плашка-підпис поруч із літаком
-    const isLaunching =
-      ac.launchWindow &&
-      currentMinute >= ac.launchWindow[0] &&
-      currentMinute <= ac.launchWindow[1];
-
     ctx.save();
     ctx.font = '700 10.5px Inter, sans-serif';
-    const titleText = ac.label;
-    const subText = isLaunching ? ac.launchLabel : '';
-
-    const titleW = ctx.measureText(titleText).width;
-    const subW = subText ? ctx.measureText(subText).width : 0;
-    const boxW = Math.max(titleW, subW) + 12;
-    const boxH = subText ? 31 : 18;
-    const bx = ptCurr.x + 14;
-    const by = ptCurr.y - boxH / 2;
-
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
-    ctx.strokeStyle = isLaunching ? 'rgba(56, 189, 248, 0.9)' : 'rgba(255, 255, 255, 0.55)';
+    const text = obj.label;
+    const w = ctx.measureText(text).width + 12;
+    ctx.fillStyle = 'rgba(15,23,42,0.88)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.roundRect(bx, by, boxW, boxH, 3);
+    ctx.roundRect(pCurr.x + 12, pCurr.y - 9, w, 18, 3);
     ctx.fill();
     ctx.stroke();
-
     ctx.fillStyle = '#FFFFFF';
-    ctx.textBaseline = 'top';
-    ctx.fillText(titleText, bx + 6, by + 4);
-
-    if (subText) {
-      ctx.font = '600 9.5px Inter, sans-serif';
-      ctx.fillStyle = '#38BDF8';
-      ctx.fillText(subText, bx + 6, by + 17);
-    }
-
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, pCurr.x + 18, pCurr.y);
     ctx.restore();
-  }
-
-  _drawLauncher(ctx, map, launcher, currentMinute) {
-    const pt = map.project(launcher.coords);
-    const activeLaunch =
-      launcher.launchWindow &&
-      currentMinute >= launcher.launchWindow[0] &&
-      currentMinute <= launcher.launchWindow[1];
-
-    ctx.save();
-    // Іконка в рамці
-    ctx.fillStyle = 'rgba(18, 21, 26, 0.9)';
-    ctx.strokeStyle = activeLaunch ? '#FF5722' : '#F59E0B';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.roundRect(pt.x - 8, pt.y - 8, 16, 16, 3);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = activeLaunch ? '#FF5722' : '#F59E0B';
-    ctx.beginPath();
-    ctx.moveTo(pt.x, pt.y - 4);
-    ctx.lineTo(pt.x + 4, pt.y + 4);
-    ctx.lineTo(pt.x - 4, pt.y + 4);
-    ctx.closePath();
-    ctx.fill();
-
-    // Плашка з назвою
-    const title = launcher.label;
-    const sub = activeLaunch ? launcher.launchLabel : '';
-    ctx.font = '700 10px Inter, sans-serif';
-    const w = Math.max(ctx.measureText(title).width, sub ? ctx.measureText(sub).width : 0) + 12;
-    const h = sub ? 30 : 18;
-    const bx = pt.x + 12;
-    const by = pt.y - h / 2;
-
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-    ctx.strokeStyle = activeLaunch ? 'rgba(255, 87, 34, 0.7)' : 'rgba(245, 158, 11, 0.5)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.roundRect(bx, by, w, h, 3);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = '#FFFFFF';
-    ctx.textBaseline = 'top';
-    ctx.fillText(title, bx + 6, by + 4);
-    if (sub) {
-      ctx.font = '600 9px Inter, sans-serif';
-      ctx.fillStyle = '#FDBA74';
-      ctx.fillText(sub, bx + 6, by + 16);
-    }
-
-    ctx.restore();
-  }
-
-  _withAlpha(color, alpha) {
-    if (color.startsWith('rgba')) {
-      return color.replace(/[\d.]+\)$/, `${alpha})`);
-    }
-    if (color.startsWith('#') && color.length === 7) {
-      const r = parseInt(color.slice(1, 3), 16);
-      const g = parseInt(color.slice(3, 5), 16);
-      const b = parseInt(color.slice(5, 7), 16);
-      return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-    }
-    return color;
   }
 }
