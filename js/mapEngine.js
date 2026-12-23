@@ -1,74 +1,46 @@
-/**
- * mapEngine.js — Векторна карта OSINT Map Studio на базі MapLibre GL JS
- * Працює повністю без API-ключів через публічні GeoJSON-джерела.
- */
-
 const WORLD_GEOJSON_URL =
   'https://raw.githubusercontent.com/johan/world.geo.json/master/countries.geo.json';
 const UKRAINE_REGIONS_URL =
   'https://raw.githubusercontent.com/geo-data/ukraine-geojson/master/ua-regions.geojson';
 
-// Міста України
-const UKRAINE_CITIES = [
-  { name: 'Київ', coords: [30.5234, 50.4501], capital: true },
-  { name: 'Вишгород', coords: [30.4878, 50.5844] },
-  { name: 'Чернігів', coords: [31.2893, 51.4982] },
-  { name: 'Ніжин', coords: [31.8861, 51.0461] },
-  { name: 'Суми', coords: [34.8003, 50.9077] },
-  { name: 'Конотоп', coords: [33.2089, 51.2403] },
-  { name: 'Прилуки', coords: [32.3939, 50.5936] },
-  { name: 'Полтава', coords: [34.5514, 49.5883] },
-  { name: 'Харків', coords: [36.2304, 49.9935] },
-  { name: 'Дніпро', coords: [35.0462, 48.4647] },
-  { name: 'Запоріжжя', coords: [35.1396, 47.8388] },
-  { name: 'Черкаси', coords: [32.0598, 49.4444] },
-  { name: 'Біла Церква', coords: [30.1149, 49.7989] },
-  { name: 'Вінниця', coords: [28.4682, 49.2331] },
-  { name: 'Житомир', coords: [28.6587, 50.2547] },
-  { name: 'Коростень', coords: [28.6442, 50.9532] },
-  { name: 'Рівне', coords: [26.2516, 50.6199] },
-  { name: 'Луцьк', coords: [25.3254, 50.7472] },
-  { name: 'Львів', coords: [24.0297, 49.8397] },
-  { name: 'Хмельницький', coords: [26.9871, 49.4229] },
-  { name: 'Тернопіль', coords: [25.5948, 49.5535] },
-  { name: 'Кропивницький', coords: [32.2623, 48.5079] },
-  { name: 'Миколаїв', coords: [31.9946, 46.975] },
-  { name: 'Херсон', coords: [32.6169, 46.6354] },
-  { name: 'Одеса', coords: [30.7233, 46.4825] },
-];
-
-// Регіони РФ / РБ
-const FOREIGN_REGIONS = [
-  { name: 'Брянська обл.', coords: [34.3637, 53.2436] },
-  { name: 'Курська обл.', coords: [36.1926, 51.7304] },
-  { name: 'Бєлгородська обл.', coords: [36.5873, 50.5954] },
-  { name: 'Ростовська обл.', coords: [39.7015, 47.2357] },
-  { name: 'Вологда', coords: [39.8915, 59.2205] },
-];
-
-// Аеродроми
-const AIRBASES = [
-  { name: 'АЕ «Оленья»', coords: [33.4653, 68.1517] },
-  { name: 'АЕ «Енгельс-2»', coords: [46.2089, 51.4831] },
-  { name: 'АЕ «Українка»', coords: [128.4319, 51.1706] },
-];
-
-function toPointFeatureCollection(items) {
-  return {
-    type: 'FeatureCollection',
-    features: items.map((item) => ({
-      type: 'Feature',
-      properties: {
-        name: item.name,
-        capital: Boolean(item.capital),
-      },
-      geometry: {
-        type: 'Point',
-        coordinates: item.coords,
-      },
-    })),
-  };
-}
+const PLACES_GEOJSON = {
+  type: 'FeatureCollection',
+  features: [
+    { type: 'Feature', properties: { name: 'Київ', kind: 'capital' }, geometry: { type: 'Point', coordinates: [30.5234, 50.4501] } },
+    { type: 'Feature', properties: { name: 'Вишгород', kind: 'city' }, geometry: { type: 'Point', coordinates: [30.4878, 50.5844] } },
+    { type: 'Feature', properties: { name: 'Чернігів', kind: 'city' }, geometry: { type: 'Point', coordinates: [31.2893, 51.4982] } },
+    { type: 'Feature', properties: { name: 'Ніжин', kind: 'city' }, geometry: { type: 'Point', coordinates: [31.8861, 51.0461] } },
+    { type: 'Feature', properties: { name: 'Суми', kind: 'city' }, geometry: { type: 'Point', coordinates: [34.8003, 50.9077] } },
+    { type: 'Feature', properties: { name: 'Конотоп', kind: 'city' }, geometry: { type: 'Point', coordinates: [33.2089, 51.2403] } },
+    { type: 'Feature', properties: { name: 'Прилуки', kind: 'city' }, geometry: { type: 'Point', coordinates: [32.3939, 50.5936] } },
+    { type: 'Feature', properties: { name: 'Полтава', kind: 'city' }, geometry: { type: 'Point', coordinates: [34.5514, 49.5883] } },
+    { type: 'Feature', properties: { name: 'Харків', kind: 'city' }, geometry: { type: 'Point', coordinates: [36.2304, 49.9935] } },
+    { type: 'Feature', properties: { name: 'Дніпро', kind: 'city' }, geometry: { type: 'Point', coordinates: [35.0462, 48.4647] } },
+    { type: 'Feature', properties: { name: 'Запоріжжя', kind: 'city' }, geometry: { type: 'Point', coordinates: [35.1396, 47.8388] } },
+    { type: 'Feature', properties: { name: 'Черкаси', kind: 'city' }, geometry: { type: 'Point', coordinates: [32.0598, 49.4444] } },
+    { type: 'Feature', properties: { name: 'Біла Церква', kind: 'city' }, geometry: { type: 'Point', coordinates: [30.1149, 49.7989] } },
+    { type: 'Feature', properties: { name: 'Вінниця', kind: 'city' }, geometry: { type: 'Point', coordinates: [28.4682, 49.2331] } },
+    { type: 'Feature', properties: { name: 'Житомир', kind: 'city' }, geometry: { type: 'Point', coordinates: [28.6587, 50.2547] } },
+    { type: 'Feature', properties: { name: 'Коростень', kind: 'city' }, geometry: { type: 'Point', coordinates: [28.6442, 50.9532] } },
+    { type: 'Feature', properties: { name: 'Рівне', kind: 'city' }, geometry: { type: 'Point', coordinates: [26.2516, 50.6199] } },
+    { type: 'Feature', properties: { name: 'Луцьк', kind: 'city' }, geometry: { type: 'Point', coordinates: [25.3254, 50.7472] } },
+    { type: 'Feature', properties: { name: 'Львів', kind: 'city' }, geometry: { type: 'Point', coordinates: [24.0297, 49.8397] } },
+    { type: 'Feature', properties: { name: 'Хмельницький', kind: 'city' }, geometry: { type: 'Point', coordinates: [26.9871, 49.4229] } },
+    { type: 'Feature', properties: { name: 'Тернопіль', kind: 'city' }, geometry: { type: 'Point', coordinates: [25.5948, 49.5535] } },
+    { type: 'Feature', properties: { name: 'Кропивницький', kind: 'city' }, geometry: { type: 'Point', coordinates: [32.2623, 48.5079] } },
+    { type: 'Feature', properties: { name: 'Миколаїв', kind: 'city' }, geometry: { type: 'Point', coordinates: [31.9946, 46.975] } },
+    { type: 'Feature', properties: { name: 'Херсон', kind: 'city' }, geometry: { type: 'Point', coordinates: [32.6169, 46.6354] } },
+    { type: 'Feature', properties: { name: 'Одеса', kind: 'city' }, geometry: { type: 'Point', coordinates: [30.7233, 46.4825] } },
+    { type: 'Feature', properties: { name: 'БРЯНСЬКА ОБЛ.', kind: 'region' }, geometry: { type: 'Point', coordinates: [34.3637, 53.2436] } },
+    { type: 'Feature', properties: { name: 'КУРСЬКА ОБЛ.', kind: 'region' }, geometry: { type: 'Point', coordinates: [36.1926, 51.7304] } },
+    { type: 'Feature', properties: { name: 'БЄЛГОРОДСЬКА ОБЛ.', kind: 'region' }, geometry: { type: 'Point', coordinates: [36.5873, 50.5954] } },
+    { type: 'Feature', properties: { name: 'РОСТОВСЬКА ОБЛ.', kind: 'region' }, geometry: { type: 'Point', coordinates: [39.7015, 47.2357] } },
+    { type: 'Feature', properties: { name: 'ВОЛОГДА', kind: 'region' }, geometry: { type: 'Point', coordinates: [39.8915, 59.2205] } },
+    { type: 'Feature', properties: { name: 'АЕ «Оленья»', kind: 'airbase' }, geometry: { type: 'Point', coordinates: [33.4653, 68.1517] } },
+    { type: 'Feature', properties: { name: 'АЕ «Енгельс-2»', kind: 'airbase' }, geometry: { type: 'Point', coordinates: [46.2089, 51.4831] } },
+    { type: 'Feature', properties: { name: 'АЕ «Українка»', kind: 'airbase' }, geometry: { type: 'Point', coordinates: [128.4319, 51.1706] } },
+  ],
+};
 
 export class MapEngine {
   constructor(containerId) {
@@ -77,247 +49,116 @@ export class MapEngine {
     this.onRenderCallback = null;
   }
 
-  onCameraMove(callback) {
+  onRender(callback) {
     this.onRenderCallback = callback;
   }
 
   init() {
     this.map = new maplibregl.Map({
       container: this.containerId,
-      center: [31.5, 49.0],
-      zoom: 5.2,
+      center: [31.8, 49.3],
+      zoom: 5.1,
       minZoom: 2.0,
       maxZoom: 12.0,
       attributionControl: false,
-      preserveDrawingBuffer: true, // Необхідно для коректного експорту відео без чорних кадрів
+      preserveDrawingBuffer: true,
       style: {
         version: 8,
         glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
         sources: {},
-        layers: [
-          {
-            id: 'background',
-            type: 'background',
-            paint: {
-              // Вода / океани
-              'background-color': '#0B0D10',
-            },
-          },
-        ],
+        layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#0B0D10' } }],
       },
     });
 
     this.map.on('load', async () => {
-      await this.loadVectorLayers();
-      this.addMarkersAndLabels();
+      await this.loadVectorBorders();
+      this.addNativePlacesLayers();
       if (this.onRenderCallback) this.onRenderCallback();
     });
 
-    // Миттєве перемальовування Canvas-шару при зумі чи панорамуванні карти
-    ['move', 'zoom', 'resize', 'pitch', 'rotate'].forEach((evt) => {
-      this.map.on(evt, () => {
-        if (this.onRenderCallback) this.onRenderCallback();
-      });
+    this.map.on('render', () => {
+      if (this.onRenderCallback) this.onRenderCallback();
     });
 
     return this.map;
   }
 
-  async loadVectorLayers() {
+  async loadVectorBorders() {
     try {
-      // 1. Завантаження кордонів країн світу
       const worldRes = await fetch(WORLD_GEOJSON_URL);
       const worldData = await worldRes.json();
 
-      // Відокремлюємо Україну
-      const ukraineFeatures = worldData.features.filter(
-        (f) => f.id === 'UKR' || f.properties?.name === 'Ukraine'
-      );
-      const otherCountries = worldData.features.filter(
-        (f) => f.id !== 'UKR' && f.properties?.name !== 'Ukraine'
-      );
+      const ukraineFeatures = worldData.features.filter((f) => f.id === 'UKR' || f.properties?.name === 'Ukraine');
+      const otherCountries = worldData.features.filter((f) => f.id !== 'UKR' && f.properties?.name !== 'Ukraine');
 
-      this.map.addSource('countries-other', {
-        type: 'geojson',
-        data: { type: 'FeatureCollection', features: otherCountries },
-      });
+      this.map.addSource('countries-other', { type: 'geojson', data: { type: 'FeatureCollection', features: otherCountries } });
+      this.map.addLayer({ id: 'countries-other-fill', type: 'fill', source: 'countries-other', paint: { 'fill-color': '#14171C' } });
+      this.map.addLayer({ id: 'countries-other-border', type: 'line', source: 'countries-other', paint: { 'line-color': '#232830', 'line-width': 0.8 } });
 
-      this.map.addLayer({
-        id: 'countries-other-fill',
-        type: 'fill',
-        source: 'countries-other',
-        paint: {
-          'fill-color': '#14171C',
-        },
-      });
+      this.map.addSource('ukraine-country', { type: 'geojson', data: { type: 'FeatureCollection', features: ukraineFeatures } });
+      this.map.addLayer({ id: 'ukraine-fill', type: 'fill', source: 'ukraine-country', paint: { 'fill-color': '#1D2229' } });
 
-      this.map.addLayer({
-        id: 'countries-other-border',
-        type: 'line',
-        source: 'countries-other',
-        paint: {
-          'line-color': '#232830',
-          'line-width': 0.8,
-        },
-      });
-
-      this.map.addSource('ukraine-country', {
-        type: 'geojson',
-        data: { type: 'FeatureCollection', features: ukraineFeatures },
-      });
-
-      this.map.addLayer({
-        id: 'ukraine-fill',
-        type: 'fill',
-        source: 'ukraine-country',
-        paint: {
-          'fill-color': '#1D2229',
-        },
-      });
-
-      // 2. Адміністративні межі областей України
       try {
         const regRes = await fetch(UKRAINE_REGIONS_URL);
         if (regRes.ok) {
           const regData = await regRes.json();
-          this.map.addSource('ukraine-regions', {
-            type: 'geojson',
-            data: regData,
-          });
-          this.map.addLayer({
-            id: 'ukraine-regions-line',
-            type: 'line',
-            source: 'ukraine-regions',
-            paint: {
-              'line-color': '#2C333E',
-              'line-width': 0.8,
-            },
-          });
+          this.map.addSource('ukraine-regions', { type: 'geojson', data: regData });
+          this.map.addLayer({ id: 'ukraine-regions-line', type: 'line', source: 'ukraine-regions', paint: { 'line-color': '#2C333E', 'line-width': 0.8 } });
         }
       } catch (e) {
-        console.warn('Не вдалося завантажити контури областей:', e);
+        console.warn('Області України не завантажились:', e);
       }
 
-      // Зовнішній виділений контур України (поверх областей)
-      this.map.addLayer({
-        id: 'ukraine-border',
-        type: 'line',
-        source: 'ukraine-country',
-        paint: {
-          'line-color': '#A0AAB8',
-          'line-width': 1.5,
-        },
-      });
-    } catch (error) {
-      console.error('Помилка завантаження GeoJSON карти:', error);
+      this.map.addLayer({ id: 'ukraine-border', type: 'line', source: 'ukraine-country', paint: { 'line-color': '#A0AAB8', 'line-width': 1.5 } });
+    } catch (err) {
+      console.error('Помилка завантаження кордонів:', err);
     }
   }
 
-  addMarkersAndLabels() {
-    // HTML-маркери забезпечують бездоганне відображення кирилиці без залежності від PBF-шрифтів
-    // 1. Міста України
-    UKRAINE_CITIES.forEach((city) => {
-      const el = document.createElement('div');
-      el.style.display = 'flex';
-      el.style.alignItems = 'center';
-      el.style.gap = '5px';
-      el.style.pointerEvents = 'none';
-      el.style.whiteSpace = 'nowrap';
+  addNativePlacesLayers() {
+    this.map.addSource('places', { type: 'geojson', data: PLACES_GEOJSON });
 
-      const dot = document.createElement('span');
-      if (city.capital) {
-        dot.style.width = '10px';
-        dot.style.height = '10px';
-        dot.style.borderRadius = '50%';
-        dot.style.background = '#FFFFFF';
-        dot.style.boxShadow = '0 0 0 3px rgba(255, 255, 255, 0.25), 0 0 8px rgba(0, 0, 0, 0.9)';
-      } else {
-        dot.style.width = '4px';
-        dot.style.height = '4px';
-        dot.style.borderRadius = '50%';
-        dot.style.background = '#CBD5E1';
-      }
-
-      const label = document.createElement('span');
-      label.textContent = city.name;
-      label.style.fontFamily = "'Inter', sans-serif";
-      label.style.fontSize = city.capital ? '12px' : '10px';
-      label.style.fontWeight = city.capital ? '700' : '500';
-      label.style.color = city.capital ? '#FFFFFF' : '#CBD5E1';
-      label.style.textShadow = '0 1px 4px #000, 0 0 2px #000';
-
-      el.appendChild(dot);
-      el.appendChild(label);
-
-      new maplibregl.Marker({ element: el, anchor: 'left' })
-        .setLngLat(city.coords)
-        .addTo(this.map);
+    this.map.addLayer({
+      id: 'places-capital-ring',
+      type: 'circle',
+      source: 'places',
+      filter: ['==', ['get', 'kind'], 'capital'],
+      paint: { 'circle-radius': 8, 'circle-color': 'rgba(255,255,255,0.12)', 'circle-stroke-width': 1.5, 'circle-stroke-color': '#FFFFFF' },
     });
 
-    // 2. Регіони РФ / РБ
-    FOREIGN_REGIONS.forEach((reg) => {
-      const el = document.createElement('div');
-      el.textContent = reg.name.toUpperCase();
-      el.style.fontFamily = "'Inter', sans-serif";
-      el.style.fontSize = '9.5px';
-      el.style.fontWeight = '600';
-      el.style.letterSpacing = '0.06em';
-      el.style.color = '#64748B';
-      el.style.textShadow = '0 1px 3px #000';
-      el.style.pointerEvents = 'none';
-      el.style.whiteSpace = 'nowrap';
-
-      new maplibregl.Marker({ element: el, anchor: 'center' })
-        .setLngLat(reg.coords)
-        .addTo(this.map);
+    this.map.addLayer({
+      id: 'places-points',
+      type: 'circle',
+      source: 'places',
+      filter: ['!=', ['get', 'kind'], 'region'],
+      paint: {
+        'circle-radius': ['match', ['get', 'kind'], 'capital', 4, 'airbase', 4.5, 2.6],
+        'circle-color': ['match', ['get', 'kind'], 'capital', '#FFFFFF', 'airbase', '#F59E0B', '#CBD5E1'],
+        'circle-stroke-width': 1,
+        'circle-stroke-color': '#0B0D10',
+      },
     });
 
-    // 3. Аеродроми (квадратна іконка бази)
-    AIRBASES.forEach((base) => {
-      const el = document.createElement('div');
-      el.style.display = 'flex';
-      el.style.alignItems = 'center';
-      el.style.gap = '6px';
-      el.style.pointerEvents = 'none';
-      el.style.whiteSpace = 'nowrap';
-
-      const icon = document.createElement('span');
-      icon.style.width = '9px';
-      icon.style.height = '9px';
-      icon.style.border = '1.5px solid #F59E0B';
-      icon.style.background = 'rgba(245, 158, 11, 0.25)';
-      icon.style.display = 'inline-block';
-
-      const label = document.createElement('span');
-      label.textContent = base.name;
-      label.style.fontFamily = "'Inter', sans-serif";
-      label.style.fontSize = '10px';
-      label.style.fontWeight = '600';
-      label.style.color = '#FCD34D';
-      label.style.textShadow = '0 1px 4px #000';
-
-      el.appendChild(icon);
-      el.appendChild(label);
-
-      new maplibregl.Marker({ element: el, anchor: 'left' })
-        .setLngLat(base.coords)
-        .addTo(this.map);
+    this.map.addLayer({
+      id: 'places-labels',
+      type: 'symbol',
+      source: 'places',
+      layout: {
+        'text-field': ['get', 'name'],
+        'text-font': ['Open Sans Semibold', 'Arial Unicode MS Regular'],
+        'text-size': ['match', ['get', 'kind'], 'capital', 13, 'region', 10, 'airbase', 11, 10.5],
+        'text-offset': ['match', ['get', 'kind'], 'region', ['literal', [0, 0]], ['literal', [0.8, 0]]],
+        'text-anchor': ['match', ['get', 'kind'], 'region', 'center', 'left'],
+        'text-allow-overlap': true,
+      },
+      paint: {
+        'text-color': ['match', ['get', 'kind'], 'capital', '#FFFFFF', 'airbase', '#FCD34D', 'region', '#64748B', '#CBD5E1'],
+        'text-halo-color': '#0B0D10',
+        'text-halo-width': 1.5,
+      },
     });
   }
 
-  resize() {
-    if (this.map) {
-      this.map.resize();
-    }
-  }
-
-  fitUkraine() {
-    if (this.map) {
-      this.map.flyTo({
-        center: [31.5, 49.0],
-        zoom: 5.2,
-        duration: 800,
-      });
-    }
-  }
+  resize() { if (this.map) this.map.resize(); }
+  fitUkraine() { if (this.map) this.map.flyTo({ center: [31.8, 49.3], zoom: 5.1, duration: 700 }); }
 }
