@@ -1,0 +1,217 @@
+/* Контейнер HUD поверх карти (не блокує керування картою) /
+.hud-overlay {
+position: absolute;
+inset: 0;
+pointer-events: none;
+z-index: 10;
+display: flex;
+flex-direction: column;
+justify-content: space-between;
+padding: 3.2% 3.5%;
+/ Адаптивне масштабування тексту відносно контейнера */
+font-size: clamp(10px, 1.45cqh, 22px);
+}
+
+/* Приховування контролів MapLibre для чистоти кадру */
+.maplibregl-ctrl-bottom-right,
+.maplibregl-ctrl-bottom-left {
+display: none !important;
+}
+
+/* Лівий верхній кут */
+.hud-top-left {
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+max-width: 65%;
+text-shadow: 0 2px 12px rgba(0, 0, 0, 0.85);
+}
+
+.hud-title {
+font-family: var(--font-sans);
+font-weight: 800;
+font-size: 2.05em;
+line-height: 1.1;
+color: #FFFFFF;
+letter-spacing: -0.02em;
+margin-bottom: 0.2em;
+}
+
+.hud-date {
+font-family: var(--font-sans);
+font-weight: 700;
+font-size: 1.15em;
+color: #E53935;
+letter-spacing: 0.01em;
+margin-bottom: 0.35em;
+}
+
+.hud-clock {
+font-family: var(--font-mono);
+font-variant-numeric: tabular-nums;
+font-weight: 700;
+font-size: 3.1em;
+line-height: 1;
+color: #FFFFFF;
+letter-spacing: -0.03em;
+margin-bottom: 0.45em;
+}
+
+/* Журнал активних бортів */
+.hud-active-log {
+display: flex;
+flex-direction: column;
+gap: 0.35em;
+}
+
+.log-item {
+display: inline-flex;
+align-items: center;
+gap: 0.45em;
+background: rgba(11, 13, 16, 0.72);
+border-left: 2.5px solid #E53935;
+backdrop-filter: blur(6px);
+padding: 0.3em 0.65em;
+border-radius: 0 4px 4px 0;
+font-size: 0.85em;
+color: #E2E8F0;
+}
+
+.log-time {
+font-family: var(--font-mono);
+font-variant-numeric: tabular-nums;
+font-weight: 700;
+color: #F87171;
+}
+
+.log-unit {
+font-weight: 700;
+color: #FFFFFF;
+}
+
+.log-sep {
+color: #4B5563;
+}
+
+.log-base {
+color: #94A3B8;
+}
+
+/* Ліва середня частина: Легенда */
+.hud-legend {
+position: absolute;
+left: 3.5%;
+top: 50%;
+transform: translateY(-20%);
+background: rgba(11, 13, 16, 0.68);
+border: 1px solid rgba(255, 255, 255, 0.08);
+backdrop-filter: blur(8px);
+padding: 0.75em 0.9em;
+border-radius: 6px;
+display: flex;
+flex-direction: column;
+gap: 0.45em;
+}
+
+.legend-title {
+font-size: 0.65em;
+font-weight: 700;
+letter-spacing: 0.08em;
+color: #94A3B8;
+margin-bottom: 0.15em;
+}
+
+.legend-item {
+display: flex;
+align-items: center;
+gap: 0.6em;
+font-size: 0.78em;
+font-weight: 500;
+color: #E2E8F0;
+}
+
+.legend-line {
+width: 1.8em;
+height: 2.5px;
+background-color: var(--line-color);
+border-radius: 2px;
+box-shadow: 0 0 8px var(--line-color);
+}
+
+/* Лівий нижній кут: Субтитри */
+.hud-subtitles-wrap {
+max-width: 72%;
+z-index: 2;
+}
+
+.hud-subtitles {
+display: inline-block;
+background: rgba(11, 13, 16, 0.78);
+border: 1px solid rgba(255, 255, 255, 0.1);
+backdrop-filter: blur(10px);
+color: #FFFFFF;
+font-family: var(--font-sans);
+font-size: 1.05em;
+font-weight: 500;
+line-height: 1.4;
+padding: 0.55em 0.9em;
+border-radius: 6px;
+box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+/* Правий нижній кут: Вотермарка */
+.hud-watermark {
+position: absolute;
+right: 3.5%;
+bottom: 3.2%;
+display: flex;
+align-items: center;
+justify-content: flex-end;
+opacity: 0.88;
+}
+
+.watermark-img {
+height: 2.5em;
+width: auto;
+object-fit: contain;
+display: block;
+}
+
+/* Біла монохромна версія логотипа */
+.watermark-img.mono-white {
+filter: brightness(0) invert(1);
+}
+
+.watermark-text {
+display: none;
+font-family: var(--font-sans);
+font-weight: 800;
+font-size: 1.05em;
+letter-spacing: 0.08em;
+color: rgba(255, 255, 255, 0.85);
+text-shadow: 0 2px 8px rgba(0, 0, 0, 0.8);
+}
+
+/* Адаптація HUD для вертикального формату 9:16 */
+.stage-container.aspect-9-16 .hud-overlay {
+padding: 6% 5%;
+}
+
+.stage-container.aspect-9-16 .hud-top-left {
+max-width: 95%;
+}
+
+.stage-container.aspect-9-16 .hud-legend {
+top: 62%;
+left: 5%;
+}
+
+.stage-container.aspect-9-16 .hud-subtitles-wrap {
+max-width: 90%;
+margin-bottom: 10%;
+}
+
+.stage-container.aspect-9-16 .hud-watermark {
+right: 5%;
+bottom: 3%;
+}
