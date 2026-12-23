@@ -24,6 +24,7 @@
   <link rel="stylesheet" href="css/variables.css" />
   <link rel="stylesheet" href="css/layout.css" />
   <link rel="stylesheet" href="css/hud.css" />
+  <link rel="stylesheet" href="css/components.css" />
 </head>
 <body>
   <div id="studio-app" class="studio-layout">
@@ -57,11 +58,36 @@
       </div>
 
       <div class="header-right">
+        <button type="button" id="btn-audio-toggle" class="header-btn" title="Звук увімк./вимк.">
+          🔇 Звук
+        </button>
+        <button type="button" id="btn-audio-upload" class="header-btn" title="Завантажити локальний MP3/WAV фон">
+          + Аудіофон
+        </button>
+        <input type="file" id="input-audio-file" accept=".mp3,.wav,audio/*" hidden />
+
+        <div class="divider-v"></div>
+
+        <button type="button" id="btn-export-json" class="header-btn" title="Експорт проєкту в JSON">
+          ↓ JSON
+        </button>
+        <button type="button" id="btn-import-json" class="header-btn" title="Імпорт проєкту з JSON">
+          ↑ JSON
+        </button>
+        <input type="file" id="input-json-file" accept=".json,application/json" hidden />
+
+        <button type="button" id="btn-new-project" class="header-btn" title="Новий проєкт / Скинути автозбереження">
+          ↺ Скинути
+        </button>
+
         <button type="button" id="btn-fit-map" class="header-btn" title="Скинути камеру до України">
           ⌖ Україна
         </button>
+        <button type="button" id="btn-open-export" class="header-btn accent-export">
+          ⏺ Експорт відео
+        </button>
         <button type="button" id="btn-preview-mode" class="header-btn primary">
-          <span>Режим перегляду (Без інтерфейсу)</span>
+          <span>Режим перегляду</span>
         </button>
       </div>
     </header>
@@ -109,8 +135,13 @@
         </div>
         <div id="scene-objects-list" class="scene-list-empty">
           <p>Немає активних об'єктів.</p>
-          <small>Оберіть носій або засіб ураження з бібліотеки вище (буде активовано у Фазі 2).</small>
+          <small>Оберіть носій або засіб ураження з бібліотеки вище.</small>
         </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="panel-header">БАЗИ ТА ПУСКОВІ (QUICK SPAWN)</div>
+        <div id="quick-spawn-list" class="preset-list"></div>
       </div>
     </aside>
 
@@ -364,6 +395,48 @@
       </div>
     </footer>
   </div>
+
+  <!-- Модальне вікно експорту відео -->
+  <div id="export-modal" class="studio-modal-backdrop" role="dialog" aria-modal="true">
+    <div class="studio-modal">
+      <div class="modal-header">
+        <span>Експорт готового відео</span>
+        <button type="button" id="btn-close-export" class="header-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label for="export-quality">Якість та частота кадрів</label>
+          <select id="export-quality" class="studio-input">
+            <option value="30">1080p • 30 fps (8 Mbps)</option>
+            <option value="60">1080p • 60 fps (12 Mbps)</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="export-speed">Швидкість симуляції у відео</label>
+          <select id="export-speed" class="studio-input">
+            <option value="5">5x (повільно, детально)</option>
+            <option value="10" selected>10x (оптимально для Telegram/YouTube)</option>
+            <option value="15">15x (динамічно)</option>
+            <option value="30">30x (короткий шортс)</option>
+          </select>
+        </div>
+
+        <div id="export-progress-wrap" class="progress-wrap">
+          <div class="progress-label" id="export-progress-label">Рендер кадру 0 з 0...</div>
+          <div class="progress-bar-bg">
+            <div class="progress-bar-fill" id="export-progress-fill"></div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btn-cancel-export" class="header-btn">Скасувати</button>
+        <button type="button" id="btn-start-export" class="header-btn accent-export">Почати рендер</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Прихований композитний Canvas для експорту відео -->
+  <canvas id="export-canvas" style="display: none;"></canvas>
 
   <script type="module" src="js/app.js"></script>
 </body>
