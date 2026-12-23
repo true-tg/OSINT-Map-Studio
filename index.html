@@ -120,6 +120,12 @@
         <!-- Векторна карта MapLibre -->
         <div id="map"></div>
 
+        <!-- Високопродуктивний Canvas-шар для симуляції об'єктів та шлейфів -->
+        <canvas
+          id="simulation-canvas"
+          style="position: absolute; inset: 0; pointer-events: none; z-index: 5;"
+        ></canvas>
+
         <!-- HUD-шар (Інфографічний оверлей поверх карти) -->
         <div class="hud-overlay" id="hud-overlay">
           <!-- Лівий верхній кут -->
@@ -293,8 +299,8 @@
       <div class="timeline-controls">
         <div class="playback-group">
           <button type="button" id="btn-reset-time" class="ctrl-btn" title="На початок">⏮</button>
-          <button type="button" id="btn-play-pause" class="ctrl-btn play-btn" title="Відтворити / Пауза">▶</button>
-          <div class="time-readout" id="timeline-time-readout">22:47:00</div>
+          <button type="button" id="btn-play-pause" class="ctrl-btn play-btn" title="Відтворити / Пауза (Пробіл)">▶</button>
+          <div class="time-readout" id="timeline-time-readout">22:45:00</div>
         </div>
 
         <div class="scrubber-container">
@@ -302,23 +308,24 @@
             type="range"
             id="timeline-scrubber"
             class="timeline-scrubber"
-            min="0"
-            max="3600"
-            value="0"
-            step="1"
+            min="1365"
+            max="1475"
+            value="1365"
+            step="0.2"
           />
           <div class="scrubber-labels">
-            <span>22:47</span>
-            <span>23:02</span>
-            <span>23:17</span>
-            <span>23:32</span>
-            <span>23:47</span>
+            <span>22:45</span>
+            <span>23:12</span>
+            <span>23:40</span>
+            <span>00:07</span>
+            <span>00:35</span>
           </div>
         </div>
 
         <div class="speed-group" role="group" aria-label="Швидкість відтворення">
-          <button type="button" class="speed-btn active" data-speed="1">1x</button>
-          <button type="button" class="speed-btn" data-speed="10">10x</button>
+          <button type="button" class="speed-btn" data-speed="1">1x</button>
+          <button type="button" class="speed-btn active" data-speed="5">5x</button>
+          <button type="button" class="speed-btn" data-speed="15">15x</button>
           <button type="button" class="speed-btn" data-speed="30">30x</button>
         </div>
       </div>
