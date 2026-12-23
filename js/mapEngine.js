@@ -89,6 +89,7 @@ export class MapEngine {
       minZoom: 2.0,
       maxZoom: 12.0,
       attributionControl: false,
+      preserveDrawingBuffer: true, // Необхідно для коректного експорту відео без чорних кадрів
       style: {
         version: 8,
         glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
