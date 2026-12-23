@@ -1,363 +1,322 @@
-/**
- * app.js — Головний контролер OSINT Map Studio (Фаза 4: Проєкти, Експорт відео, Звук)
- */
-
 import { MapEngine } from './mapEngine.js';
-import { HudManager } from './hudManager.js';
-import { TimelineEngine } from './timelineEngine.js';
-import { SimulationRenderer } from './renderer.js';
-import { DEMO_SCENARIO } from './demoScenario.js';
-import { StorageManager, QUICK_SPAWN_PRESETS } from './storageManager.js';
-import { AudioEngine } from './audioEngine.js';
-import { VideoExporter } from './videoExporter.js';
+import { SimulationRenderer, OBJECT_STYLES } from './renderer.js';
 
-const storage = new StorageManager();
-const audioEngine = new AudioEngine();
+const START_MIN = 1367; // 22:47
+const END_MIN = 1410;   // 23:30
 
-// Відновлення автозбереженого проєкту або завантаження DEMO_SCENARIO
-const saved = storage.loadAutoSave();
-let currentScenario = saved?.scenario ? saved.scenario : structuredClone(DEMO_SCENARIO);
+const DEFAULT_OBJECTS = [
+  { id: 'demo_tu22', type: 'tu22m3', label: 'Ту-22М3 х3', count: 1, startTime: 1367, duration: 28, waypoints: [[39.8, 53.5], [37.2, 52.3], [35.4, 51.6], [38.5, 50.6]] },
+  { id: 'demo_kh22', type: 'kh22', label: 'КР Х-22/32 по Києву', count: 3, startTime: 1372, duration: 12, waypoints: [[36.2, 52.0], [33.4, 51.3], [30.52, 50.45]] },
+  { id: 'demo_s400', type: 's400', label: 'БР С-400 з Брянщини', count: 6, startTime: 1378, duration: 8, waypoints: [[34.36, 52.8], [32.2, 51.7], [30.52, 50.45]] },
+  { id: 'demo_zircon', type: 'zircon', label: 'ГКР «Циркон» з Криму', count: 2, startTime: 1384, duration: 9, waypoints: [[33.55, 45.35], [31.8, 48.0], [30.52, 50.45]] },
+];
 
 const state = {
-  aspect: saved?.aspect || '16:9',
+  aspect: '16:9',
   previewMode: false,
-  selectedObjectId: null,
+  isPlaying: false,
+  currentMinute: START_MIN,
+  speed: 2,
+  objects: structuredClone(DEFAULT_OBJECTS),
+  selectedId: null,
+  drawingType: null,
+  drawingPoints: [],
 };
 
 const studioApp = document.getElementById('studio-app');
 const viewport = document.getElementById('studio-viewport');
 const stage = document.getElementById('stage-container');
-const btnPlayPause = document.getElementById('btn-play-pause');
-const btnResetTime = document.getElementById('btn-reset-time');
+const drawBanner = document.getElementById('draw-banner');
+const sceneListEl = document.getElementById('scene-objects-list');
+const sceneCountEl = document.getElementById('scene-objects-count');
+const timelineTracksEl = document.getElementById('timeline-tracks');
 const scrubber = document.getElementById('timeline-scrubber');
+const btnPlay = document.getElementById('btn-play-pause');
+const hudClock = document.getElementById('hud-clock');
+const timeReadout = document.getElementById('timeline-time-readout');
+const hudLegend = document.getElementById('hud-legend');
+const hudLog = document.getElementById('hud-active-log');
+const inspectorPanel = document.getElementById('object-inspector');
 
-// Ініціалізація модулів
 const mapEngine = new MapEngine('map');
 mapEngine.init();
+const renderer = new SimulationRenderer('sim-canvas', mapEngine);
 
-const hud = new HudManager();
-hud.bindInspectorControls();
-
-const renderer = new SimulationRenderer('simulation-canvas', mapEngine);
-renderer.loadScenario(currentScenario);
-
-const exporter = new VideoExporter({ mapEngine, renderer, audioEngine });
-
-// Хелпер для збору метаданих проєкту
-function getProjectPayload() {
-  return {
-    aspect: state.aspect,
-    meta: {
-      projectName: document.getElementById('project-title-input')?.value || '',
-      title: document.getElementById('input-event-title')?.value || '',
-      date: document.getElementById('input-event-date')?.value || '',
-      watermark: document.getElementById('input-watermark')?.value || '',
-    },
-    scenario: currentScenario,
-  };
+function formatHHMM(min) {
+  const norm = ((Math.floor(min) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(norm / 60)).padStart(2, '0')}:${String(norm % 60).padStart(2, '0')}`;
 }
 
-function recordHistoryAndAutoSave() {
-  const payload = getProjectPayload();
-  storage.pushHistory(payload);
-  storage.autoSave(payload);
+function formatHHMMSS(min) {
+  const sec = ((Math.floor(min * 60) % 86400) + 86400) % 86400;
+  return [Math.floor(sec / 3600), Math.floor((sec % 3600) / 60), sec % 60].map((n) => String(n).padStart(2, '0')).join(':');
 }
 
-// Заповнення панелі пресетів (Quick Spawn)
-const presetList = document.getElementById('quick-spawn-list');
-if (presetList) {
-  presetList.innerHTML = QUICK_SPAWN_PRESETS.map(
-    (p) => `
-    <button type="button" class="preset-btn" data-lng="${p.coords[0]}" data-lat="${p.coords[1]}" data-label="${p.label}">
-      <span>${p.type === 'base' ? '▣' : '●'} ${p.label}</span>
-      <span class="preset-coords">${p.coords[1].toFixed(2)}, ${p.coords[0].toFixed(2)}</span>
-    </button>`
-  ).join('');
+function renderFrame() {
+  hudClock.textContent = formatHHMM(state.currentMinute);
+  timeReadout.textContent = formatHHMMSS(state.currentMinute);
+  scrubber.value = state.currentMinute;
 
-  presetList.querySelectorAll('.preset-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const lng = Number(btn.dataset.lng);
-      const lat = Number(btn.dataset.lat);
-      mapEngine.map?.flyTo({ center: [lng, lat], zoom: 6.2, duration: 700 });
-    });
+  const { activeTypes, activeLogs } = renderer.render(state.objects, state.currentMinute, state.drawingPoints, state.drawingType);
+
+  const typesArr = Array.from(activeTypes);
+  hudLegend.innerHTML =
+    '<div class="legend-title">ТИПИ ОЗБРОЄННЯ</div>' +
+    (typesArr.length
+      ? typesArr
+          .map((t) => {
+            const st = OBJECT_STYLES[t];
+            if (!st || st.category === 'aircraft') return '';
+            return `<div class="legend-item"><span class="legend-line" style="background:${st.color}; box-shadow:0 0 8px ${st.glow};"></span><span>${st.label}</span></div>`;
+          })
+          .join('')
+      : '<div class="legend-item" style="opacity:0.5">Немає пусків у кадрі</div>');
+
+  hudLog.innerHTML = activeLogs
+    .map((l) => `<div class="log-item"><span class="log-time">${l.time}</span><span>${l.label}</span></div>`)
+    .join('');
+}
+
+mapEngine.onRender(renderFrame);
+
+let lastTs = null;
+function loop(ts) {
+  if (state.isPlaying) {
+    if (lastTs === null) lastTs = ts;
+    const dt = Math.min((ts - lastTs) / 1000, 0.1);
+    lastTs = ts;
+    state.currentMinute += dt * state.speed;
+    if (state.currentMinute >= END_MIN) {
+      state.currentMinute = END_MIN;
+      state.isPlaying = false;
+      btnPlay.textContent = '▶';
+    }
+    renderFrame();
+  } else {
+    lastTs = null;
+  }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+function resizeStage() {
+  const pad = state.previewMode ? 0 : 28;
+  const availW = viewport.clientWidth - pad;
+  const availH = viewport.clientHeight - pad;
+  const ratio = state.aspect === '16:9' ? 16 / 9 : 9 / 16;
+  let w = availW;
+  let h = w / ratio;
+  if (h > availH) { h = availH; w = h * ratio; }
+  stage.style.width = `${Math.floor(w)}px`;
+  stage.style.height = `${Math.floor(h)}px`;
+  mapEngine.resize();
+  renderer.resize();
+  renderFrame();
+}
+window.addEventListener('resize', resizeStage);
+setTimeout(resizeStage, 60);
+
+function rebuildLists() {
+  sceneCountEl.textContent = state.objects.length;
+  sceneListEl.innerHTML = state.objects
+    .map((obj) => {
+      const st = OBJECT_STYLES[obj.type] || OBJECT_STYLES.kh101;
+      const sel = obj.id === state.selectedId ? 'selected' : '';
+      return `
+        <div class="scene-item ${sel}" data-id="${obj.id}">
+          <div class="scene-item-left">
+            <span class="scene-item-dot" style="background:${st.color}; box-shadow:0 0 6px ${st.glow};"></span>
+            <span class="scene-item-title">${obj.label}</span>
+          </div>
+          <span class="scene-item-meta">${formatHHMM(obj.startTime)} · x${obj.count}</span>
+        </div>`;
+    })
+    .join('');
+
+  sceneListEl.querySelectorAll('.scene-item').forEach((el) => el.addEventListener('click', () => selectObject(el.dataset.id)));
+
+  const totalSpan = END_MIN - START_MIN;
+  timelineTracksEl.innerHTML = state.objects
+    .map((obj) => {
+      const st = OBJECT_STYLES[obj.type] || OBJECT_STYLES.kh101;
+      const leftPct = Math.max(0, ((obj.startTime - START_MIN) / totalSpan) * 100);
+      const widthPct = Math.max(4, (obj.duration / totalSpan) * 100);
+      const sel = obj.id === state.selectedId ? 'selected' : '';
+      return `
+        <div class="track-row ${sel}" data-id="${obj.id}">
+          <div class="track-name">${obj.label}</div>
+          <div class="track-lane">
+            <div class="track-bar" style="left:${leftPct}%; width:${widthPct}%; background:${st.glow}55; border-color:${st.color};">
+              ${obj.label} (x${obj.count})
+            </div>
+          </div>
+        </div>`;
+    })
+    .join('');
+
+  timelineTracksEl.querySelectorAll('.track-row').forEach((el) => el.addEventListener('click', () => selectObject(el.dataset.id)));
+}
+
+function selectObject(id) {
+  state.selectedId = id;
+  rebuildLists();
+  const obj = state.objects.find((o) => o.id === id);
+  if (!obj) {
+    inspectorPanel.innerHTML = '<div style="color:var(--text-muted); font-size:11px;">Оберіть об\'єкт у списку зліва.</div>';
+    return;
+  }
+
+  inspectorPanel.innerHTML = `
+    <div class="form-group">
+      <label>Підпис об'єкта</label>
+      <input type="text" id="obj-label" class="studio-input" value="${obj.label}" />
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label>Кількість (1–20)</label>
+        <input type="number" id="obj-count" class="studio-input mono-input" min="1" max="20" value="${obj.count}" />
+      </div>
+      <div class="form-group">
+        <label>Тривалість (хв)</label>
+        <input type="number" id="obj-duration" class="studio-input mono-input" min="1" max="120" value="${obj.duration}" />
+      </div>
+    </div>
+    <div class="form-group">
+      <label>Час старту (${formatHHMM(obj.startTime)})</label>
+      <input type="range" id="obj-start" class="timeline-scrubber" min="${START_MIN}" max="${END_MIN - 1}" value="${obj.startTime}" />
+    </div>
+    <button type="button" id="btn-delete-obj" class="header-btn danger">Видалити об'єкт</button>
+  `;
+
+  document.getElementById('obj-label').addEventListener('input', (e) => { obj.label = e.target.value; rebuildLists(); renderFrame(); });
+  document.getElementById('obj-count').addEventListener('input', (e) => { obj.count = Math.max(1, Math.min(20, Number(e.target.value) || 1)); rebuildLists(); renderFrame(); });
+  document.getElementById('obj-duration').addEventListener('input', (e) => { obj.duration = Math.max(1, Number(e.target.value) || 1); rebuildLists(); renderFrame(); });
+  document.getElementById('obj-start').addEventListener('input', (e) => { obj.startTime = Number(e.target.value); rebuildLists(); renderFrame(); });
+  document.getElementById('btn-delete-obj').addEventListener('click', () => {
+    state.objects = state.objects.filter((o) => o.id !== obj.id);
+    state.selectedId = null;
+    selectObject(null);
+    rebuildLists();
+    renderFrame();
   });
 }
 
-// Налаштування таймлайну під поточний сценарій
-scrubber.min = currentScenario.startMinute;
-scrubber.max = currentScenario.endMinute;
-scrubber.value = currentScenario.startMinute;
-
-let _lastTickMinute = currentScenario.startMinute;
-
-function renderFrame(currentMinute) {
-  hud.updateClock(currentMinute);
-  const { activeTypes, activeAircraft } = renderer.render(currentMinute);
-  hud.updateDynamicState(currentMinute, activeTypes, activeAircraft, currentScenario);
-
-  // Звукові тригери пуску / влучання під час руху часу вперед
-  if (timeline?.isPlaying && currentMinute > _lastTickMinute) {
-    (renderer.compiledMissiles || []).forEach((m) => {
-      if (_lastTickMinute < m.startTime && currentMinute >= m.startTime) {
-        audioEngine.playLaunchPing();
-      }
-      if (m.type !== 'shahed' && _lastTickMinute < m.endTime && currentMinute >= m.endTime) {
-        audioEngine.playImpactThud();
-      }
-    });
-  }
-  _lastTickMinute = currentMinute;
+function startDrawing(type) {
+  state.drawingType = type;
+  state.drawingPoints = [];
+  drawBanner.classList.add('active');
+  document.querySelectorAll('.asset-btn').forEach((b) => b.classList.toggle('drawing-active', b.dataset.type === type));
+  mapEngine.map.getCanvas().style.cursor = 'crosshair';
+  renderFrame();
 }
 
-const timeline = new TimelineEngine({
-  startMinute: currentScenario.startMinute,
-  endMinute: currentScenario.endMinute,
-  speed: 5,
-  onTick: (minute) => {
-    scrubber.value = minute;
-    renderFrame(minute);
-  },
-  onStateChange: (isPlaying) => {
-    btnPlayPause.textContent = isPlaying ? '⏸' : '▶';
-    if (isPlaying) {
-      audioEngine.startAmbience();
-    } else {
-      audioEngine.stopAmbience();
-    }
-  },
-});
-
-mapEngine.onCameraMove(() => {
-  renderFrame(timeline.currentMinute);
-});
-
-/**
- * Автоматичне масштабування контейнера сцени під розміри Viewport
- */
-function resizeStage() {
-  const padding = state.previewMode ? 0 : 32;
-  const availW = viewport.clientWidth - padding;
-  const availH = viewport.clientHeight - padding;
-  const targetRatio = state.aspect === '16:9' ? 16 / 9 : 9 / 16;
-
-  let w = availW;
-  let h = w / targetRatio;
-  if (h > availH) {
-    h = availH;
-    w = h * targetRatio;
-  }
-
-  stage.style.width = `${Math.floor(w)}px`;
-  stage.style.height = `${Math.floor(h)}px`;
-  stage.classList.toggle('aspect-16-9', state.aspect === '16:9');
-  stage.classList.toggle('aspect-9-16', state.aspect === '9:16');
-
-  mapEngine.resize();
-  renderer.resize();
-  renderFrame(timeline.currentMinute);
+function finishDrawing() {
+  if (!state.drawingType || state.drawingPoints.length < 2) { cancelDrawing(); return; }
+  const st = OBJECT_STYLES[state.drawingType] || OBJECT_STYLES.kh101;
+  const newObj = {
+    id: `obj_${Date.now()}`,
+    type: state.drawingType,
+    label: st.label,
+    count: st.category === 'aircraft' ? 1 : 3,
+    startTime: Math.round(state.currentMinute),
+    duration: st.category === 'aircraft' ? 20 : 10,
+    waypoints: state.drawingPoints.slice(),
+  };
+  state.objects.push(newObj);
+  cancelDrawing();
+  selectObject(newObj.id);
+  renderFrame();
 }
 
-window.addEventListener('resize', resizeStage);
-setTimeout(resizeStage, 80);
+function cancelDrawing() {
+  state.drawingType = null;
+  state.drawingPoints = [];
+  drawBanner.classList.remove('active');
+  document.querySelectorAll('.asset-btn').forEach((b) => b.classList.remove('drawing-active'));
+  mapEngine.map.getCanvas().style.cursor = '';
+  renderFrame();
+}
 
-// Перемикання пропорцій 16:9 / 9:16
+setTimeout(() => {
+  mapEngine.map?.on('click', (e) => { if (!state.drawingType) return; state.drawingPoints.push([e.lngLat.lng, e.lngLat.lat]); renderFrame(); });
+  mapEngine.map?.on('dblclick', (e) => { if (!state.drawingType) return; e.preventDefault(); finishDrawing(); });
+}, 200);
+
+document.querySelectorAll('.asset-btn').forEach((btn) => btn.addEventListener('click', () => startDrawing(btn.dataset.type)));
+
+document.getElementById('input-event-title').addEventListener('input', (e) => { document.getElementById('hud-title').textContent = e.target.value; });
+document.getElementById('input-event-date').addEventListener('input', (e) => { document.getElementById('hud-date').textContent = e.target.value; });
+document.getElementById('input-subtitles').addEventListener('input', (e) => { document.getElementById('hud-subtitles').textContent = e.target.value; });
+document.getElementById('input-watermark').addEventListener('input', (e) => { document.getElementById('hud-watermark').textContent = e.target.value; });
+
+btnPlay.addEventListener('click', () => { if (state.currentMinute >= END_MIN) state.currentMinute = START_MIN; state.isPlaying = !state.isPlaying; btnPlay.textContent = state.isPlaying ? '⏸' : '▶'; });
+document.getElementById('btn-reset-time').addEventListener('click', () => { state.isPlaying = false; btnPlay.textContent = '▶'; state.currentMinute = START_MIN; renderFrame(); });
+scrubber.addEventListener('input', (e) => { state.currentMinute = Number(e.target.value); renderFrame(); });
+document.querySelectorAll('.speed-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.speed-btn').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.speed = Number(btn.dataset.speed);
+  });
+});
+
 document.querySelectorAll('.aspect-btn').forEach((btn) => {
-  btn.classList.toggle('active', btn.dataset.aspect === state.aspect);
   btn.addEventListener('click', () => {
     document.querySelectorAll('.aspect-btn').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
     state.aspect = btn.dataset.aspect;
     resizeStage();
-    recordHistoryAndAutoSave();
   });
 });
 
-// Режим перегляду без інтерфейсу
-function setPreviewMode(enabled) {
-  state.previewMode = enabled;
-  studioApp.classList.toggle('preview-mode', enabled);
-  setTimeout(resizeStage, 30);
-}
+function setPreview(on) { state.previewMode = on; studioApp.classList.toggle('preview-mode', on); setTimeout(resizeStage, 40); }
+document.getElementById('btn-preview-mode').addEventListener('click', () => setPreview(true));
+document.getElementById('btn-exit-preview').addEventListener('click', () => setPreview(false));
+document.getElementById('btn-fit-map').addEventListener('click', () => mapEngine.fitUkraine());
 
-document.getElementById('btn-preview-mode')?.addEventListener('click', () => setPreviewMode(true));
-document.getElementById('btn-exit-preview')?.addEventListener('click', () => setPreviewMode(false));
-
-// Керування звуком
-const btnAudioToggle = document.getElementById('btn-audio-toggle');
-btnAudioToggle?.addEventListener('click', () => {
-  const next = !audioEngine.enabled;
-  audioEngine.setEnabled(next);
-  btnAudioToggle.textContent = next ? '🔊 Звук' : '🔇 Звук';
-  if (next && timeline.isPlaying) {
-    audioEngine.startAmbience();
-  }
+document.getElementById('btn-export-json').addEventListener('click', () => {
+  const payload = {
+    title: document.getElementById('input-event-title').value,
+    date: document.getElementById('input-event-date').value,
+    subtitles: document.getElementById('input-subtitles').value,
+    watermark: document.getElementById('input-watermark').value,
+    objects: state.objects,
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `osint-scenario-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
 });
 
-const inputAudioFile = document.getElementById('input-audio-file');
-document.getElementById('btn-audio-upload')?.addEventListener('click', () => {
-  inputAudioFile?.click();
-});
-inputAudioFile?.addEventListener('change', async (e) => {
+const fileInput = document.getElementById('input-json-file');
+document.getElementById('btn-import-json').addEventListener('click', () => fileInput.click());
+fileInput.addEventListener('change', (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
-  try {
-    const name = await audioEngine.loadCustomTrack(file);
-    audioEngine.setEnabled(true);
-    btnAudioToggle.textContent = `🔊 ${name.slice(0, 12)}`;
-  } catch (err) {
-    console.error(err);
-  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const data = JSON.parse(String(reader.result));
+      if (Array.isArray(data.objects)) state.objects = data.objects;
+      if (data.title) { document.getElementById('input-event-title').value = data.title; document.getElementById('hud-title').textContent = data.title; }
+      if (data.date) { document.getElementById('input-event-date').value = data.date; document.getElementById('hud-date').textContent = data.date; }
+      if (data.subtitles) { document.getElementById('input-subtitles').value = data.subtitles; document.getElementById('hud-subtitles').textContent = data.subtitles; }
+      if (data.watermark) { document.getElementById('input-watermark').value = data.watermark; document.getElementById('hud-watermark').textContent = data.watermark; }
+      state.selectedId = null; selectObject(null); rebuildLists(); renderFrame();
+    } catch (err) { alert('Помилка читання JSON: ' + err.message); }
+  };
+  reader.readAsText(file);
+  fileInput.value = '';
 });
 
-// Експорт / Імпорт JSON та Новий проєкт
-document.getElementById('btn-export-json')?.addEventListener('click', () => {
-  storage.exportJson(getProjectPayload());
-});
-
-const inputJsonFile = document.getElementById('input-json-file');
-document.getElementById('btn-import-json')?.addEventListener('click', () => {
-  inputJsonFile?.click();
-});
-inputJsonFile?.addEventListener('change', async (e) => {
-  const file = e.target.files?.[0];
-  if (!file) return;
-  try {
-    const imported = await storage.importJsonFile(file);
-    applyProjectState(imported);
-    recordHistoryAndAutoSave();
-  } catch (err) {
-    alert(err.message);
-  }
-  inputJsonFile.value = '';
-});
-
-document.getElementById('btn-new-project')?.addEventListener('click', () => {
-  if (!confirm('Скинути поточний проєкт та очистити автозбереження?')) return;
-  storage.clearAutoSave();
-  currentScenario = structuredClone(DEMO_SCENARIO);
-  renderer.loadScenario(currentScenario);
-  timeline.reset();
-  renderFrame(timeline.currentMinute);
-});
-
-function applyProjectState(data) {
-  if (!data) return;
-  if (data.aspect) {
-    state.aspect = data.aspect;
-    document.querySelectorAll('.aspect-btn').forEach((b) => {
-      b.classList.toggle('active', b.dataset.aspect === state.aspect);
-    });
-  }
-  if (data.meta) {
-    if (data.meta.title) document.getElementById('input-event-title').value = data.meta.title;
-    if (data.meta.date) document.getElementById('input-event-date').value = data.meta.date;
-    if (data.meta.watermark) document.getElementById('input-watermark').value = data.meta.watermark;
-    document.getElementById('hud-title').textContent = data.meta.title || '';
-    document.getElementById('hud-date').textContent = data.meta.date || '';
-    document.getElementById('hud-watermark-text').textContent = data.meta.watermark || '';
-  }
-  if (data.scenario) {
-    currentScenario = data.scenario;
-    renderer.loadScenario(currentScenario);
-    scrubber.min = currentScenario.startMinute;
-    scrubber.max = currentScenario.endMinute;
-    timeline.startMinute = currentScenario.startMinute;
-    timeline.endMinute = currentScenario.endMinute;
-    timeline.seek(currentScenario.startMinute);
-  }
-  resizeStage();
-}
-
-// Автозбереження при редагуванні полів інспектора
-['input-event-title', 'input-event-date', 'input-watermark', 'project-title-input'].forEach((id) => {
-  document.getElementById(id)?.addEventListener('input', () => recordHistoryAndAutoSave());
-});
-
-// Модальне вікно експорту відео
-const exportModal = document.getElementById('export-modal');
-const progressWrap = document.getElementById('export-progress-wrap');
-const progressLabel = document.getElementById('export-progress-label');
-const progressFill = document.getElementById('export-progress-fill');
-
-document.getElementById('btn-open-export')?.addEventListener('click', () => {
-  timeline.pause();
-  progressWrap.classList.remove('active');
-  exportModal.classList.add('open');
-});
-
-const closeExportModal = () => {
-  exporter.cancel();
-  exportModal.classList.remove('open');
-};
-
-document.getElementById('btn-close-export')?.addEventListener('click', closeExportModal);
-document.getElementById('btn-cancel-export')?.addEventListener('click', closeExportModal);
-
-document.getElementById('btn-start-export')?.addEventListener('click', async () => {
-  const fps = Number(document.getElementById('export-quality')?.value || 30);
-  const speed = Number(document.getElementById('export-speed')?.value || 10);
-  progressWrap.classList.add('active');
-
-  await exporter.exportVideo({
-    aspect: state.aspect,
-    fps,
-    speed,
-    scenario: currentScenario,
-    meta: getProjectPayload().meta,
-    onProgress: (frame, total) => {
-      const pct = total > 0 ? Math.round((frame / total) * 100) : 0;
-      progressLabel.textContent = `Рендер кадру ${frame} з ${total} (${pct}%)...`;
-      progressFill.style.width = `${pct}%`;
-    },
-  });
-
-  exportModal.classList.remove('open');
-  renderFrame(timeline.currentMinute);
-});
-
-// Гарячі клавіші: Space, H, Ctrl+Z / Cmd+Z, Delete/Backspace, ESC
 document.addEventListener('keydown', (e) => {
-  const tag = e.target?.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-
-  if (e.code === 'Space') {
-    e.preventDefault();
-    timeline.toggle();
-  } else if (e.key === 'Escape' && state.previewMode) {
-    setPreviewMode(false);
-  } else if (e.key.toLowerCase() === 'h') {
-    e.preventDefault();
-    setPreviewMode(!state.previewMode);
-  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-    e.preventDefault();
-    const prev = storage.undo();
-    if (prev) applyProjectState(prev);
-  } else if ((e.key === 'Delete' || e.key === 'Backspace') && state.selectedObjectId) {
-    e.preventDefault();
-    currentScenario.missiles = (currentScenario.missiles || []).filter(
-      (m) => m.id !== state.selectedObjectId
-    );
-    state.selectedObjectId = null;
-    renderer.loadScenario(currentScenario);
-    recordHistoryAndAutoSave();
-    renderFrame(timeline.currentMinute);
-  }
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+  if (e.code === 'Space') { e.preventDefault(); btnPlay.click(); }
+  else if (e.key === 'Enter' && state.drawingType) { e.preventDefault(); finishDrawing(); }
+  else if (e.key === 'Escape') { if (state.drawingType) cancelDrawing(); else if (state.previewMode) setPreview(false); }
 });
 
-// Керування картою та таймлайном
-document.getElementById('btn-fit-map')?.addEventListener('click', () => mapEngine.fitUkraine());
-btnPlayPause?.addEventListener('click', () => timeline.toggle());
-btnResetTime?.addEventListener('click', () => timeline.reset());
-scrubber?.addEventListener('input', (e) => timeline.seek(Number(e.target.value)));
-
-document.querySelectorAll('.speed-btn').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('.speed-btn').forEach((b) => b.classList.remove('active'));
-    btn.classList.add('active');
-    timeline.setSpeed(Number(btn.dataset.speed));
-  });
-});
-
-// Початковий запис у стек Undo та перший кадр
-storage.pushHistory(getProjectPayload());
-renderFrame(timeline.currentMinute);
+rebuildLists();
+selectObject(state.objects[1]?.id || null);
+renderFrame();
