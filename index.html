@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OSINT Map Studio — Картографічний редактор</title>
+
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap"
+    rel="stylesheet"
+  />
+
+  <!-- MapLibre GL JS (CDN) -->
+  <link
+    href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css"
+    rel="stylesheet"
+  />
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+
+  <!-- Studio Styles -->
+  <link rel="stylesheet" href="css/variables.css" />
+  <link rel="stylesheet" href="css/layout.css" />
+  <link rel="stylesheet" href="css/hud.css" />
+</head>
+<body>
+  <div id="studio-app" class="studio-layout">
+    <!-- ВЕРХНЯ ПАНЕЛЬ (48px) -->
+    <header class="studio-header">
+      <div class="header-left">
+        <div class="studio-logo">
+          <span class="logo-dot"></span>
+          <span class="logo-text">OSINT <strong>MAP STUDIO</strong></span>
+          <span class="version-badge">v0.1</span>
+        </div>
+        <div class="divider-v"></div>
+        <input
+          type="text"
+          id="project-title-input"
+          class="project-name-input"
+          value="Комбінований удар по Україні — 22-23.12.2026"
+          title="Назва проєкту"
+        />
+      </div>
+
+      <div class="header-center">
+        <div class="aspect-switcher" role="group" aria-label="Формат кадру">
+          <button type="button" class="aspect-btn active" data-aspect="16:9">
+            16:9
+          </button>
+          <button type="button" class="aspect-btn" data-aspect="9:16">
+            9:16
+          </button>
+        </div>
+      </div>
+
+      <div class="header-right">
+        <button type="button" id="btn-fit-map" class="header-btn" title="Скинути камеру до України">
+          ⌖ Україна
+        </button>
+        <button type="button" id="btn-preview-mode" class="header-btn primary">
+          <span>Режим перегляду (Без інтерфейсу)</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- ЛІВА ПАНЕЛЬ (Бібліотека, 260px) -->
+    <aside class="studio-sidebar-left">
+      <div class="panel-section">
+        <div class="panel-header">БІБЛІОТЕКА ОБ'ЄКТІВ</div>
+        <div class="asset-grid">
+          <button type="button" class="asset-btn" data-type="tu95">
+            <span class="asset-icon icon-plane">✈</span>
+            <span class="asset-label">Ту-95МС</span>
+          </button>
+          <button type="button" class="asset-btn" data-type="tu22">
+            <span class="asset-icon icon-plane">✈</span>
+            <span class="asset-label">Ту-22М3</span>
+          </button>
+          <button type="button" class="asset-btn" data-type="tu160">
+            <span class="asset-icon icon-plane">✈</span>
+            <span class="asset-label">Ту-160</span>
+          </button>
+          <button type="button" class="asset-btn" data-type="bastion">
+            <span class="asset-icon icon-launcher">◈</span>
+            <span class="asset-label">БРК «Бастіон»</span>
+          </button>
+          <button type="button" class="asset-btn" data-type="kh101">
+            <span class="asset-icon icon-missile">➹</span>
+            <span class="asset-label">КР Х-101</span>
+          </button>
+          <button type="button" class="asset-btn" data-type="zircon">
+            <span class="asset-icon icon-hypersonic">⚡</span>
+            <span class="asset-label">ГКР «Циркон»</span>
+          </button>
+          <button type="button" class="asset-btn full-width" data-type="shahed">
+            <span class="asset-icon icon-uav">▲</span>
+            <span class="asset-label">БпЛА «Shahed»</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="panel-section flex-1">
+        <div class="panel-header">
+          <span>ОБ'ЄКТИ НА СЦЕНІ</span>
+          <span class="badge-count" id="scene-objects-count">0</span>
+        </div>
+        <div id="scene-objects-list" class="scene-list-empty">
+          <p>Немає активних об'єктів.</p>
+          <small>Оберіть носій або засіб ураження з бібліотеки вище (буде активовано у Фазі 2).</small>
+        </div>
+      </div>
+    </aside>
+
+    <!-- ЦЕНТРАЛЬНА ЗОНА (Viewport) -->
+    <main class="studio-viewport" id="studio-viewport">
+      <div id="stage-container" class="stage-container aspect-16-9">
+        <!-- Векторна карта MapLibre -->
+        <div id="map"></div>
+
+        <!-- HUD-шар (Інфографічний оверлей поверх карти) -->
+        <div class="hud-overlay" id="hud-overlay">
+          <!-- Лівий верхній кут -->
+          <div class="hud-top-left">
+            <h1 id="hud-title" class="hud-title">Комбінований удар по Україні</h1>
+            <div id="hud-date" class="hud-date">22–23 грудня 2026</div>
+            <div id="hud-clock" class="hud-clock">22:47</div>
+
+            <div class="hud-active-log" id="hud-active-log">
+              <div class="log-item">
+                <span class="log-time">02:09</span>
+                <span class="log-unit">Ту-160 х3</span>
+                <span class="log-sep">|</span>
+                <span class="log-base">АЕ «Українка»</span>
+              </div>
+              <div class="log-item">
+                <span class="log-time">22:15</span>
+                <span class="log-unit">Ту-22М3 х3</span>
+                <span class="log-sep">|</span>
+                <span class="log-base">АЕ «Оленья»</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Ліва середня частина: Динамічна легенда -->
+          <div class="hud-legend" id="hud-legend">
+            <div class="legend-title">ТИПИ ОЗБРОЄННЯ</div>
+            <div class="legend-item">
+              <span class="legend-line" style="--line-color: #FF5252;"></span>
+              <span class="legend-label">КР Х-22/32</span>
+            </div>
+            <div class="legend-item">
+              <span class="legend-line" style="--line-color: #FF9800;"></span>
+              <span class="legend-label">БР РМ-48У</span>
+            </div>
+            <div class="legend-item">
+              <span class="legend-line" style="--line-color: #FFD740;"></span>
+              <span class="legend-label">ЗРК С-400</span>
+            </div>
+            <div class="legend-item">
+              <span class="legend-line" style="--line-color: #00E5FF;"></span>
+              <span class="legend-label">ГКР 3М22 «Циркон»</span>
+            </div>
+            <div class="legend-item">
+              <span class="legend-line" style="--line-color: #EA80FC;"></span>
+              <span class="legend-label">ПКР П-800 «Онікс»</span>
+            </div>
+          </div>
+
+          <!-- Лівий нижній кут: Субтитри -->
+          <div class="hud-subtitles-wrap">
+            <div id="hud-subtitles" class="hud-subtitles">
+              22:52. Три Ту-22М3 пускають КР Х-22/32 по Києву.
+            </div>
+          </div>
+
+          <!-- Правий нижній кут: Вотермарка -->
+          <div class="hud-watermark" id="hud-watermark">
+            <img
+              src="logo.png"
+              alt="Watermark Logo"
+              id="hud-watermark-img"
+              class="watermark-img mono-white"
+              onerror="this.style.display='none'; document.getElementById('hud-watermark-text').style.display='block';"
+            />
+            <span id="hud-watermark-text" class="watermark-text">ТРУХА ⚡ OSINT</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Кнопка виходу з режиму перегляду -->
+      <button type="button" id="btn-exit-preview" class="exit-preview-btn">
+        ✕ Вийти з режиму перегляду (ESC)
+      </button>
+    </main>
+
+    <!-- ПРАВА ПАНЕЛЬ (Інспектор, 280px) -->
+    <aside class="studio-sidebar-right">
+      <div class="panel-section">
+        <div class="panel-header">ПАРАМЕТРИ СЦЕНИ (HUD)</div>
+
+        <div class="form-group">
+          <label for="input-event-title">Заголовок події</label>
+          <input
+            type="text"
+            id="input-event-title"
+            class="studio-input"
+            value="Комбінований удар по Україні"
+          />
+        </div>
+
+        <div class="form-group">
+          <label for="input-event-date">Підзаголовок дати</label>
+          <input
+            type="text"
+            id="input-event-date"
+            class="studio-input"
+            value="22–23 грудня 2026"
+          />
+        </div>
+
+        <div class="form-group">
+          <label for="input-start-time">Початковий час (ГГ:ХХ)</label>
+          <input
+            type="time"
+            id="input-start-time"
+            class="studio-input mono-input"
+            value="22:47"
+          />
+        </div>
+
+        <div class="form-group">
+          <label for="input-subtitles">Текст субтитрів</label>
+          <textarea
+            id="input-subtitles"
+            class="studio-textarea"
+            rows="3"
+          >22:52. Три Ту-22М3 пускають КР Х-22/32 по Києву.</textarea>
+        </div>
+
+        <div class="form-group">
+          <label for="input-watermark">Текст вотермарки</label>
+          <input
+            type="text"
+            id="input-watermark"
+            class="studio-input"
+            value="ТРУХА ⚡ OSINT"
+          />
+        </div>
+
+        <div class="form-group checkbox-group">
+          <label class="checkbox-label">
+            <input type="checkbox" id="toggle-watermark-mono" checked />
+            <span>Біла монохромна версія (логотип)</span>
+          </label>
+        </div>
+
+        <div class="form-group checkbox-group">
+          <label class="checkbox-label">
+            <input type="checkbox" id="toggle-watermark-mode" checked />
+            <span>Показувати графічний логотип (logo.png)</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="panel-header">ВІДОБРАЖЕННЯ HUD</div>
+        <div class="form-group checkbox-group">
+          <label class="checkbox-label">
+            <input type="checkbox" id="toggle-legend" checked />
+            <span>Показувати легенду ракет</span>
+          </label>
+        </div>
+        <div class="form-group checkbox-group">
+          <label class="checkbox-label">
+            <input type="checkbox" id="toggle-active-log" checked />
+            <span>Журнал активних бортів</span>
+          </label>
+        </div>
+        <div class="form-group checkbox-group">
+          <label class="checkbox-label">
+            <input type="checkbox" id="toggle-subtitles" checked />
+            <span>Показувати субтитри</span>
+          </label>
+        </div>
+      </div>
+    </aside>
+
+    <!-- НИЖНЯ ПАНЕЛЬ (Таймлайн, 180px) -->
+    <footer class="studio-timeline">
+      <div class="timeline-controls">
+        <div class="playback-group">
+          <button type="button" id="btn-reset-time" class="ctrl-btn" title="На початок">⏮</button>
+          <button type="button" id="btn-play-pause" class="ctrl-btn play-btn" title="Відтворити / Пауза">▶</button>
+          <div class="time-readout" id="timeline-time-readout">22:47:00</div>
+        </div>
+
+        <div class="scrubber-container">
+          <input
+            type="range"
+            id="timeline-scrubber"
+            class="timeline-scrubber"
+            min="0"
+            max="3600"
+            value="0"
+            step="1"
+          />
+          <div class="scrubber-labels">
+            <span>22:47</span>
+            <span>23:02</span>
+            <span>23:17</span>
+            <span>23:32</span>
+            <span>23:47</span>
+          </div>
+        </div>
+
+        <div class="speed-group" role="group" aria-label="Швидкість відтворення">
+          <button type="button" class="speed-btn active" data-speed="1">1x</button>
+          <button type="button" class="speed-btn" data-speed="10">10x</button>
+          <button type="button" class="speed-btn" data-speed="30">30x</button>
+        </div>
+      </div>
+
+      <div class="timeline-tracks">
+        <div class="tracks-ruler">
+          <div class="track-header-cell">ШАРИ / ДОРІЖКИ</div>
+          <div class="ruler-marks">
+            <span>00:00</span>
+            <span>00:10</span>
+            <span>00:20</span>
+            <span>00:30</span>
+            <span>00:40</span>
+            <span>00:50</span>
+            <span>01:00</span>
+          </div>
+        </div>
+        <div class="track-row">
+          <div class="track-name">✈️ Стратегічна авіація</div>
+          <div class="track-lane">
+            <div class="track-placeholder-bar" style="left: 5%; width: 42%;">Ту-160 / Ту-22М3 — очікування ключових точок (Фаза 2)</div>
+          </div>
+        </div>
+        <div class="track-row">
+          <div class="track-name">🚀 Траєкторії ракет</div>
+          <div class="track-lane">
+            <div class="track-placeholder-bar missile" style="left: 18%; width: 35%;">КР Х-22/32 — пуски (Фаза 2)</div>
+          </div>
+        </div>
+        <div class="track-row">
+          <div class="track-name">💬 Субтитри та HUD</div>
+          <div class="track-lane">
+            <div class="track-placeholder-bar hud" style="left: 12%; width: 25%;">22:52 — Повідомлення</div>
+          </div>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
