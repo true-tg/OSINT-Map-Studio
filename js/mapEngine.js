@@ -74,6 +74,11 @@ export class MapEngine {
   constructor(containerId) {
     this.containerId = containerId;
     this.map = null;
+    this.onRenderCallback = null;
+  }
+
+  onCameraMove(callback) {
+    this.onRenderCallback = callback;
   }
 
   init() {
@@ -104,6 +109,14 @@ export class MapEngine {
     this.map.on('load', async () => {
       await this.loadVectorLayers();
       this.addMarkersAndLabels();
+      if (this.onRenderCallback) this.onRenderCallback();
+    });
+
+    // Миттєве перемальовування Canvas-шару при зумі чи панорамуванні карти
+    ['move', 'zoom', 'resize', 'pitch', 'rotate'].forEach((evt) => {
+      this.map.on(evt, () => {
+        if (this.onRenderCallback) this.onRenderCallback();
+      });
     });
 
     return this.map;
