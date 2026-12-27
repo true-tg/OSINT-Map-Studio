@@ -1,4 +1,31 @@
-<!-- ... existing code ... -->
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OSINT Map Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <link rel="stylesheet" href="css/layout.css" />
+</head>
+<body>
+  <div id="studio-app" class="studio-app">
+    <!-- Верхня панель (Header) -->
+    <header class="studio-header">
+      <div class="header-left">
+        <div class="brand">
+          <span class="brand-dot"></span>
+          <span class="brand-name">OSINT Map Studio</span>
+        </div>
+        <div class="aspect-switch">
+          <button type="button" class="aspect-btn active" data-aspect="16:9">16:9</button>
+          <button type="button" class="aspect-btn" data-aspect="9:16">9:16</button>
+        </div>
+      </div>
+
       <div class="header-right">
         <button type="button" id="btn-toggle-3d" class="header-btn" title="Перемкнути 2D / 3D перспективу">2D / 3D</button>
         <button type="button" id="btn-toggle-snap" class="header-btn snap-active" title="Примагнічування до міст та аеродромів">🧲 Магніт</button>
@@ -10,7 +37,60 @@
         <button type="button" id="btn-preview-mode" class="header-btn primary">Режим перегляду</button>
       </div>
     </header>
-<!-- ... existing code ... -->
+
+    <!-- Ліва панель: Бібліотека та список об'єктів -->
+    <aside class="studio-sidebar-left">
+      <div class="panel-section">
+        <div class="panel-title">ДОДАТИ НА КАРТУ</div>
+        <div class="asset-grid">
+          <button type="button" class="asset-btn" data-type="tu95ms">Ту-95МС</button>
+          <button type="button" class="asset-btn" data-type="tu22m3">Ту-22М3</button>
+          <button type="button" class="asset-btn" data-type="kh101">КР Х-101</button>
+          <button type="button" class="asset-btn" data-type="kh22">КР Х-22/32</button>
+          <button type="button" class="asset-btn" data-type="s400">БР С-400</button>
+          <button type="button" class="asset-btn" data-type="bastion">БРК «Бастіон»</button>
+          <button type="button" class="asset-btn" data-type="zircon">ГКР «Циркон»</button>
+          <button type="button" class="asset-btn" data-type="shahed">БпЛА «Shahed»</button>
+        </div>
+      </div>
+
+      <div class="panel-section scene-list-section">
+        <div class="panel-title">
+          <span>ОБ'ЄКТИ НА СЦЕНІ</span>
+          <span id="scene-objects-count" class="count-badge">0</span>
+        </div>
+        <div id="scene-objects-list" class="scene-objects-list"></div>
+      </div>
+    </aside>
+
+    <!-- Центральна зона: Viewport -->
+    <main id="studio-viewport" class="studio-viewport">
+      <div id="draw-banner" class="draw-banner">
+        Клікайте по карті, щоб задати маршрут. Подвійний клік або <strong>Enter</strong> — завершити. <strong>ESC</strong> — скасувати.
+      </div>
+
+      <div id="stage-container" class="stage-container aspect-16-9">
+        <div id="map" class="map-layer"></div>
+        <canvas id="sim-canvas" class="sim-canvas"></canvas>
+
+        <!-- HUD поверх карти (z-index: 20, завжди видимий у режимі перегляду) -->
+        <div id="hud-overlay" class="hud-overlay">
+          <div class="hud-top-left">
+            <div id="hud-title" class="hud-title">Комбінований удар по Україні</div>
+            <div id="hud-date" class="hud-date">22–23 грудня 2026</div>
+            <div id="hud-clock" class="hud-clock">22:47</div>
+            <div id="hud-active-log" class="hud-active-log"></div>
+          </div>
+
+          <div id="hud-legend" class="hud-legend"></div>
+
+          <div class="hud-bottom">
+            <div id="hud-subtitles" class="hud-subtitles">22:47. Зафіксовано виліт Ту-22М3 та підготовку ракетних пусків по Києву.</div>
+            <div id="hud-watermark" class="hud-watermark">ТРУХА ⚡ OSINT</div>
+          </div>
+        </div>
+      </div>
+
       <button type="button" id="btn-exit-preview" class="exit-preview-btn">
         ✕ Вийти з режиму перегляду (ESC)
       </button>
@@ -22,11 +102,52 @@
           <div class="export-bar-bg">
             <div class="export-bar-fill" id="export-progress-fill"></div>
           </div>
-          <button type="button" id="btn-cancel-export" class="header-btn danger" style="margin-top: 8px;">Скасувати</button>
+          <button type="button" id="btn-cancel-export" class="header-btn danger" style="margin-top: 10px;">Скасувати</button>
         </div>
       </div>
     </main>
-<!-- ... existing code ... -->
+
+    <!-- Права панель: Інспектор -->
+    <aside class="studio-sidebar-right">
+      <div class="panel-section">
+        <div class="panel-title">ІНСПЕКТОР ОБ'ЄКТА</div>
+        <div id="object-inspector" class="object-inspector">
+          <div class="inspector-empty">Оберіть об'єкт у списку зліва або клікніть по траєкторії на карті.</div>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="panel-title">ПАРАМЕТРИ HUD</div>
+        <div class="form-group">
+          <label for="input-event-title">Заголовок події</label>
+          <input type="text" id="input-event-title" class="studio-input" value="Комбінований удар по Україні" />
+        </div>
+        <div class="form-group">
+          <label for="input-event-date">Дата події</label>
+          <input type="text" id="input-event-date" class="studio-input" value="22–23 грудня 2026" />
+        </div>
+        <div class="form-group">
+          <label for="input-subtitles">Субтитри</label>
+          <textarea id="input-subtitles" class="studio-input" rows="2">22:47. Зафіксовано виліт Ту-22М3 та підготовку ракетних пусків по Києву.</textarea>
+        </div>
+        <div class="form-group">
+          <label for="input-watermark">Вотермарка</label>
+          <input type="text" id="input-watermark" class="studio-input" value="ТРУХА ⚡ OSINT" />
+        </div>
+      </div>
+    </aside>
+
+    <!-- Нижня панель: Таймлайн -->
+    <footer class="studio-timeline">
+      <div class="timeline-controls">
+        <div class="playback-group">
+          <button type="button" id="btn-play-pause" class="tl-btn play-btn" title="Play / Pause (Space)">▶</button>
+          <button type="button" id="btn-reset-time" class="tl-btn" title="На початок">⏮</button>
+          <span id="timeline-time-readout" class="time-readout">22:47:00</span>
+        </div>
+
+        <input type="range" id="timeline-scrubber" class="timeline-scrubber" min="1367" max="1410" step="0.1" value="1367" />
+
         <div class="speed-group">
           <button type="button" id="btn-add-keyframe" class="header-btn kf-btn" title="Додати кадр камери (K)">+ Кадр камери</button>
           <button type="button" class="speed-btn" data-speed="1">1x</button>
