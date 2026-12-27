@@ -117,7 +117,7 @@
       </div>
 
       <div class="panel-section">
-        <div class="panel-title">ПАРАМЕТРИ HUD</div>
+        <div class="panel-title">ПАРАМЕТРИ СЦЕНИ (HUD)</div>
         <div class="form-group">
           <label for="input-event-title">Заголовок події</label>
           <input type="text" id="input-event-title" class="studio-input" value="Комбінований удар по Україні" />
@@ -133,6 +133,40 @@
         <div class="form-group">
           <label for="input-watermark">Вотермарка</label>
           <input type="text" id="input-watermark" class="studio-input" value="ТРУХА ⚡ OSINT" />
+        </div>
+      </div>
+
+      <!-- Нова секція: Шари карти (Layers) -->
+      <div class="panel-section layers-section">
+        <div class="panel-title">ШАРИ КАРТИ</div>
+
+        <label class="layer-toggle-row" for="toggle-oblasts-layer">
+          <span>Межі областей</span>
+          <input type="checkbox" id="toggle-oblasts-layer" checked />
+        </label>
+
+        <div class="form-group" style="margin-top: 8px; margin-bottom: 8px;">
+          <label>Відображення міст</label>
+          <div class="segmented-control" id="city-mode-control">
+            <button type="button" class="seg-btn active" data-mode="all">Усі (25)</button>
+            <button type="button" class="seg-btn" data-mode="selected">Фокус</button>
+            <button type="button" class="seg-btn" data-mode="none">Прихов.</button>
+          </div>
+        </div>
+
+        <div id="city-filter-panel" class="city-filter-panel">
+          <button type="button" id="btn-auto-target-cities" class="header-btn primary" style="width: 100%; margin-bottom: 6px;">
+            🎯 Тільки цілі сценарію
+          </button>
+
+          <input type="text" id="input-city-search" class="studio-input" placeholder="Пошук міста..." style="margin-bottom: 6px;" />
+
+          <div class="city-quick-actions">
+            <button type="button" id="btn-cities-select-all" class="wave-chip">Вибрати всі</button>
+            <button type="button" id="btn-cities-clear" class="wave-chip">Очистити</button>
+          </div>
+
+          <div id="city-chips-grid" class="city-chips-grid"></div>
         </div>
       </div>
     </aside>
