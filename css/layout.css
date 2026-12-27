@@ -199,6 +199,7 @@ border-left: 1px solid var(--border-color);
 display: flex;
 flex-direction: column;
 overflow-y: auto;
+min-height: 0;
 }
 
 .panel-section {
@@ -416,6 +417,108 @@ line-height: 1.35;
 margin-top: 6px;
 }
 
+/* Шари карти (Layers) */
+.layers-section {
+border-bottom: none;
+}
+
+.layer-toggle-row {
+display: flex;
+align-items: center;
+justify-content: space-between;
+font-size: 11.5px;
+font-weight: 600;
+color: var(--text-primary);
+padding: 5px 8px;
+background: var(--bg-panel-elevated);
+border: 1px solid var(--border-color);
+border-radius: 4px;
+cursor: pointer;
+}
+
+.layer-toggle-row input[type="checkbox"] {
+accent-color: var(--accent-cyan);
+width: 14px;
+height: 14px;
+cursor: pointer;
+}
+
+.segmented-control {
+display: grid;
+grid-template-columns: repeat(3, 1fr);
+background: var(--bg-input);
+border: 1px solid var(--border-color);
+border-radius: 4px;
+padding: 2px;
+gap: 2px;
+}
+
+.seg-btn {
+background: transparent;
+border: none;
+color: var(--text-secondary);
+font-size: 10.5px;
+font-weight: 600;
+padding: 5px 2px;
+border-radius: 3px;
+cursor: pointer;
+transition: all 0.15s ease;
+}
+
+.seg-btn:hover {
+color: var(--text-primary);
+}
+
+.seg-btn.active {
+background: rgba(0, 229, 255, 0.18);
+color: #67E8F9;
+}
+
+.city-filter-panel {
+margin-top: 6px;
+display: flex;
+flex-direction: column;
+}
+
+.city-quick-actions {
+display: grid;
+grid-template-columns: 1fr 1fr;
+gap: 4px;
+margin-bottom: 6px;
+}
+
+.city-chips-grid {
+display: flex;
+flex-wrap: wrap;
+gap: 4px;
+max-height: 190px;
+overflow-y: auto;
+padding-right: 2px;
+}
+
+.city-chip {
+background: var(--bg-input);
+border: 1px solid var(--border-color);
+color: var(--text-secondary);
+font-size: 10.5px;
+font-weight: 500;
+padding: 3px 7px;
+border-radius: 99px;
+cursor: pointer;
+transition: all 0.12s ease;
+}
+
+.city-chip:hover {
+border-color: #3A4454;
+color: var(--text-primary);
+}
+
+.city-chip.active {
+background: rgba(59, 130, 246, 0.24);
+border-color: var(--accent-blue);
+color: #FFFFFF;
+}
+
 /* Viewport & Stage */
 .studio-viewport {
 grid-area: viewport;
@@ -472,7 +575,7 @@ z-index: 10;
 pointer-events: none;
 }
 
-/* HUD Overlay (z-index: 20, завжди поверх карти і симуляції) */
+/* HUD Overlay */
 .hud-overlay {
 position: absolute;
 inset: 0;
