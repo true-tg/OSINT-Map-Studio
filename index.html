@@ -1,174 +1,34 @@
-<!DOCTYPE html>
-<html lang="uk">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>OSINT Map Studio</title>
-
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link
-    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap"
-    rel="stylesheet"
-  />
-
-  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
-  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-
-  <link rel="stylesheet" href="css/layout.css" />
-</head>
-<body>
-  <div id="studio-app" class="studio-layout">
-    <!-- ВЕРХНЯ ПАНЕЛЬ -->
-    <header class="studio-header">
-      <div class="header-left">
-        <div class="studio-logo">
-          <span class="logo-dot"></span>
-          <span>OSINT <strong>MAP STUDIO</strong></span>
-        </div>
-        <div class="divider-v"></div>
-        <input
-          type="text"
-          id="project-title-input"
-          class="project-name-input"
-          value="Комбінований удар по Україні — 22-23.12.2026"
-        />
-      </div>
-
-      <div class="header-center">
-        <div class="aspect-switcher">
-          <button type="button" class="aspect-btn active" data-aspect="16:9">16:9</button>
-          <button type="button" class="aspect-btn" data-aspect="9:16">9:16</button>
-        </div>
-      </div>
-
+<!-- ... existing code ... -->
       <div class="header-right">
+        <button type="button" id="btn-toggle-3d" class="header-btn" title="Перемкнути 2D / 3D перспективу">2D / 3D</button>
         <button type="button" id="btn-toggle-snap" class="header-btn snap-active" title="Примагнічування до міст та аеродромів">🧲 Магніт</button>
         <button type="button" id="btn-export-json" class="header-btn">↓ JSON</button>
         <button type="button" id="btn-import-json" class="header-btn">↑ JSON</button>
         <input type="file" id="input-json-file" accept=".json,application/json" hidden />
         <button type="button" id="btn-fit-map" class="header-btn">⌖ Україна</button>
+        <button type="button" id="btn-export-video" class="header-btn export-btn">🎬 Експорт відео</button>
         <button type="button" id="btn-preview-mode" class="header-btn primary">Режим перегляду</button>
       </div>
     </header>
-
-    <!-- ЛІВА ПАНЕЛЬ -->
-    <aside class="studio-sidebar-left">
-      <div class="panel-section">
-        <div class="panel-header">ДОДАТИ НА КАРТУ (МАЛЮВАННЯ)</div>
-        <div class="asset-grid">
-          <button type="button" class="asset-btn" data-type="tu95ms">✈ Ту-95МС</button>
-          <button type="button" class="asset-btn" data-type="tu22m3">✈ Ту-22М3</button>
-          <button type="button" class="asset-btn" data-type="bastion">◈ БРК «Бастіон»</button>
-          <button type="button" class="asset-btn" data-type="kh101">➹ КР Х-101</button>
-          <button type="button" class="asset-btn" data-type="zircon">⚡ ГКР «Циркон»</button>
-          <button type="button" class="asset-btn" data-type="kh22">➹ КР Х-22/32</button>
-          <button type="button" class="asset-btn full-width" data-type="shahed">▲ БпЛА «Shahed»</button>
-        </div>
-      </div>
-
-      <div class="panel-section flex-1">
-        <div class="panel-header">
-          <span>ОБ'ЄКТИ НА СЦЕНІ</span>
-          <span class="badge-count" id="scene-objects-count">0</span>
-        </div>
-        <div id="scene-objects-list" class="scene-list"></div>
-      </div>
-    </aside>
-
-    <!-- ЦЕНТРАЛЬНА ЗОНА -->
-    <main class="studio-viewport" id="studio-viewport">
-      <div id="draw-banner" class="draw-banner">
-        <span>Клікайте по карті, щоб задати маршрут. Подвійний клік або <strong>Enter</strong> — завершити.</span>
-      </div>
-
-      <div id="stage-container" class="stage-container">
-        <div id="map"></div>
-        <canvas id="sim-canvas"></canvas>
-
-        <!-- HUD поверх карти (z-index: 20) -->
-        <div class="hud-overlay" id="hud-overlay">
-          <div class="hud-top-left">
-            <h1 id="hud-title" class="hud-title">Комбінований удар по Україні</h1>
-            <div id="hud-date" class="hud-date">22–23 грудня 2026</div>
-            <div id="hud-clock" class="hud-clock">22:47</div>
-            <div id="hud-active-log" class="hud-active-log"></div>
-          </div>
-
-          <div class="hud-legend" id="hud-legend"></div>
-
-          <div class="hud-subtitles-wrap">
-            <div id="hud-subtitles" class="hud-subtitles">
-              22:47. Фіксується активність стратегічної авіації та пуски ракет у напрямку Києва.
-            </div>
-          </div>
-
-          <div id="hud-watermark" class="hud-watermark">ТРУХА ⚡ OSINT</div>
-        </div>
-      </div>
-
+<!-- ... existing code ... -->
       <button type="button" id="btn-exit-preview" class="exit-preview-btn">
         ✕ Вийти з режиму перегляду (ESC)
       </button>
-    </main>
 
-    <!-- ПРАВА ПАНЕЛЬ -->
-    <aside class="studio-sidebar-right">
-      <div class="panel-section">
-        <div class="panel-header">ПАРАМЕТРИ ОБ'ЄКТА</div>
-        <div id="object-inspector"></div>
-      </div>
-
-      <div class="panel-section">
-        <div class="panel-header">ПАРАМЕТРИ СЦЕНИ (HUD)</div>
-        <div class="form-group">
-          <label>Заголовок події</label>
-          <input type="text" id="input-event-title" class="studio-input" value="Комбінований удар по Україні" />
-        </div>
-        <div class="form-group">
-          <label>Дата події</label>
-          <input type="text" id="input-event-date" class="studio-input" value="22–23 грудня 2026" />
-        </div>
-        <div class="form-group">
-          <label>Субтитри</label>
-          <textarea id="input-subtitles" class="studio-textarea" rows="3">22:47. Фіксується активність стратегічної авіації та пуски ракет у напрямку Києва.</textarea>
-        </div>
-        <div class="form-group">
-          <label>Вотермарка</label>
-          <input type="text" id="input-watermark" class="studio-input" value="ТРУХА ⚡ OSINT" />
-        </div>
-      </div>
-    </aside>
-
-    <!-- НИЖНЯ ПАНЕЛЬ (Таймлайн) -->
-    <footer class="studio-timeline">
-      <div class="timeline-controls">
-        <div class="playback-group">
-          <button type="button" id="btn-reset-time" class="ctrl-btn" title="На початок">⏮</button>
-          <button type="button" id="btn-play-pause" class="ctrl-btn play-btn" title="Play/Pause (Space)">▶</button>
-          <div class="time-readout" id="timeline-time-readout">22:47:00</div>
-        </div>
-
-        <div class="scrubber-container">
-          <input
-            type="range"
-            id="timeline-scrubber"
-            class="timeline-scrubber"
-            min="1367"
-            max="1410"
-            value="1367"
-            step="0.1"
-          />
-          <div class="scrubber-labels">
-            <span>22:47</span>
-            <span>22:58</span>
-            <span>23:08</span>
-            <span>23:19</span>
-            <span>23:30</span>
+      <!-- Індикатор прогресу експорту відео -->
+      <div id="export-overlay" class="export-overlay">
+        <div class="export-modal">
+          <div class="export-title" id="export-status-text">Рендер відео: 0%...</div>
+          <div class="export-bar-bg">
+            <div class="export-bar-fill" id="export-progress-fill"></div>
           </div>
+          <button type="button" id="btn-cancel-export" class="header-btn danger" style="margin-top: 8px;">Скасувати</button>
         </div>
-
+      </div>
+    </main>
+<!-- ... existing code ... -->
         <div class="speed-group">
+          <button type="button" id="btn-add-keyframe" class="header-btn kf-btn" title="Додати кадр камери (K)">+ Кадр камери</button>
           <button type="button" class="speed-btn" data-speed="1">1x</button>
           <button type="button" class="speed-btn active" data-speed="2">2x</button>
           <button type="button" class="speed-btn" data-speed="5">5x</button>
@@ -176,9 +36,17 @@
         </div>
       </div>
 
+      <div id="camera-track-row" class="camera-track-row">
+        <div class="camera-track-name">🎥 Камера</div>
+        <div id="camera-track-lane" class="camera-track-lane"></div>
+      </div>
+
       <div id="timeline-tracks" class="timeline-tracks"></div>
     </footer>
   </div>
+
+  <!-- Прихований композитний канвас для запису відео -->
+  <canvas id="export-canvas" style="display:none;"></canvas>
 
   <script type="module" src="js/app.js"></script>
 </body>
