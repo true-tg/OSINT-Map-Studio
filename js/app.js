@@ -1,16 +1,21 @@
 /**
  * app.js — Повноцінне ядро OSINT Map Studio.
- * Включає: редагування вузлів (Drag & Drop), Snapping, дублювання хвиль (Ctrl+D),
- * пресети «Старт з...», 2D/3D режим, кейфрейми камери (K), експорт відео (MediaRecorder)
- * та панель керування шарами «ШАРИ КАРТИ» (межі областей, 25 міст, авто-фільтр цілей).
+ * Включає:
+ * - Систему створення нових проєктів («+ Новий проєкт») з налаштуванням startTimeSeconds та слова-вступу;
+ * - Дебаунс-автозбереження останньої сесії в localStorage ('osint_studio_autosave_v1');
+ * - Локальні слоти чернеток («📁 Проєкти» — до 5 слотів у 'osint_studio_slots_v1');
+ * - Редагування вузлів (Drag & Drop), Snapping, дублювання хвиль (Ctrl+D),
+ *   пресети «Старт з...», 2D/3D режим, кейфрейми камери (K), експорт відео (MediaRecorder),
+ *   та панель керування шарами «ШАРИ КАРТИ» (межі областей, 25 міст, авто-фільтр цілей).
  */
 
 import { MapEngine, SNAP_POINTS, UKRAINE_CITIES } from './mapEngine.js';
 import { SimulationRenderer, OBJECT_STYLES } from './renderer.js';
 
-const START_MIN = 1367; // 22:47
-const END_MIN = 1410;   // 23:30
-const AUTOSAVE_KEY = 'osint_map_studio_state_v3';
+const AUTOSAVE_KEY = 'osint_studio_autosave_v1';
+const SLOTS_KEY = 'osint_studio_slots_v1';
+const MAX_DRAFT_SLOTS = 5;
+const TIMELINE_DURATION_MIN = 43; // Тривалість шкали таймлайну за замовчуванням (хв)
 
 const LAUNCH_PRESETS = [
   { id: 'olenya', name: 'АЕ «Оленья»', coords: [33.4658, 68.1511] },
@@ -23,70 +28,132 @@ const LAUNCH_PRESETS = [
   { id: 'primorsko', name: 'Приморсько-Ахтарськ', coords: [38.1814, 46.045] },
 ];
 
-const DEFAULT_OBJECTS = [
-  {
-    id: 'demo_tu22',
-    type: 'tu22m3',
-    label: 'Ту-22М3 х3',
-    count: 1,
-    startTime: 1367,
-    duration: 28,
-    waypoints: [
-      [39.8, 53.5],
-      [37.2, 52.3],
-      [35.4, 51.6],
-      [38.5, 50.6],
-    ],
+function createDemoObjects(baseStartMin) {
+  return [
+    {
+      id: 'demo_tu22',
+      type: 'tu22m3',
+      label: 'Ту-22М3 х3',
+      count: 1,
+      startTime: baseStartMin,
+      duration: 28,
+      waypoints: [
+        [39.8, 53.5],
+        [37.2, 52.3],
+        [35.4, 51.6],
+        [38.5, 50.6],
+      ],
+    },
+    {
+      id: 'demo_kh22',
+      type: 'kh22',
+      label: 'КР Х-22/32 по Києву',
+      count: 3,
+      startTime: baseStartMin + 5,
+      duration: 12,
+      waypoints: [
+        [36.2, 52.0],
+        [33.4, 51.3],
+        [30.5234, 50.4501],
+      ],
+    },
+    {
+      id: 'demo_s400',
+      type: 's400',
+      label: 'БР С-400 з Брянщини',
+      count: 6,
+      startTime: baseStartMin + 11,
+      duration: 8,
+      waypoints: [
+        [34.36, 52.8],
+        [32.2, 51.7],
+        [30.5234, 50.4501],
+      ],
+    },
+    {
+      id: 'demo_zircon',
+      type: 'zircon',
+      label: 'ГКР «Циркон» з Криму',
+      count: 2,
+      startTime: baseStartMin + 17,
+      duration: 9,
+      waypoints: [
+        [33.55, 45.35],
+        [31.8, 48.0],
+        [30.5234, 50.4501],
+      ],
+    },
+  ];
+}
+
+function getTodayUkrainianDate() {
+  try {
+    return new Intl.DateTimeFormat('uk-UA', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    })
+      .format(new Date())
+      .replace(/\s*р\.?$/, '');
+  } catch {
+    return '27 грудня 2026';
+  }
+}
+
+function timeStringToSeconds(hhmm) {
+  if (!hhmm || !hhmm.includes(':')) return 0;
+  const [h, m] = hhmm.split(':').map((n) => parseInt(n, 10) || 0);
+  return ((h % 24) * 3600) + ((m % 60) * 60);
+}
+
+function formatClockFromSeconds(totalSeconds) {
+  const norm = ((Math.floor(totalSeconds) % 86400) + 86400) % 86400;
+  const hh = String(Math.floor(norm / 3600)).padStart(2, '0');
+  const mm = String(Math.floor((norm % 3600) / 60)).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+function formatClockHHMMSSFromSeconds(totalSeconds) {
+  const norm = ((Math.floor(totalSeconds) % 86400) + 86400) % 86400;
+  const hh = String(Math.floor(norm / 3600)).padStart(2, '0');
+  const mm = String(Math.floor((norm % 3600) / 60)).padStart(2, '0');
+  const ss = String(norm % 60).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
+}
+
+// Стан проєкту (єдине джерело правди для автозбереження, слотів та JSON)
+const projectState = {
+  hud: {
+    title: 'Комбінований удар по Україні',
+    date: '22–23 грудня 2026',
+    subtitles: '22:47. Зафіксовано виліт Ту-22М3 та підготовку ракетних пусків по Києву.',
+    watermark: 'ТРУХА ⚡ OSINT',
+    startTimeSeconds: 22 * 3600 + 47 * 60, // 22:47 (82020 сек)
+    useIntroWord: false,
+    introWord: 'Вночі',
+    introWordMinutes: 3,
   },
-  {
-    id: 'demo_kh22',
-    type: 'kh22',
-    label: 'КР Х-22/32 по Києву',
-    count: 3,
-    startTime: 1372,
-    duration: 12,
-    waypoints: [
-      [36.2, 52.0],
-      [33.4, 51.3],
-      [30.5234, 50.4501],
-    ],
+  objects: createDemoObjects(0), // startTime у відносних хвилинах від старту [0..TIMELINE_DURATION_MIN]
+  cameraKeyframes: [],
+  layers: {
+    showOblasts: true,
+    cityDisplayMode: 'all', // 'all' | 'selected' | 'none'
+    selectedCities: ['Київ'],
   },
-  {
-    id: 'demo_s400',
-    type: 's400',
-    label: 'БР С-400 з Брянщини',
-    count: 6,
-    startTime: 1378,
-    duration: 8,
-    waypoints: [
-      [34.36, 52.8],
-      [32.2, 51.7],
-      [30.5234, 50.4501],
-    ],
+  camera: {
+    center: [31.8, 49.0],
+    zoom: 5.1,
+    pitch: 0,
+    bearing: 0,
   },
-  {
-    id: 'demo_zircon',
-    type: 'zircon',
-    label: 'ГКР «Циркон» з Криму',
-    count: 2,
-    startTime: 1384,
-    duration: 9,
-    waypoints: [
-      [33.55, 45.35],
-      [31.8, 48.0],
-      [30.5234, 50.4501],
-    ],
-  },
-];
+};
 
 const state = {
   aspect: '16:9',
   previewMode: false,
   isPlaying: false,
-  currentMinute: START_MIN,
+  currentTimeMin: 0, // відносний час симуляції у хвилинах [0..TIMELINE_DURATION_MIN]
   speed: 2,
-  objects: structuredClone(DEFAULT_OBJECTS),
-  cameraKeyframes: [],
   selectedId: null,
   drawingType: null,
   drawingPoints: [],
@@ -96,10 +163,7 @@ const state = {
   snapTarget: null,
   dupOffsetMin: 10,
   isExporting: false,
-  // Стан панелі шарів карти
-  showOblasts: true,
-  cityDisplayMode: 'all', // 'all' | 'selected' | 'none'
-  selectedCities: ['Київ'],
+  isDirty: false,
   citySearchQuery: '',
 };
 
@@ -123,6 +187,8 @@ const exportCanvas = document.getElementById('export-canvas');
 const exportOverlay = document.getElementById('export-overlay');
 const exportStatusText = document.getElementById('export-status-text');
 const exportProgressFill = document.getElementById('export-progress-fill');
+const autosaveStatusEl = document.getElementById('autosave-status');
+const toastEl = document.getElementById('studio-toast');
 
 // Елементи панелі шарів карти
 const toggleOblastsEl = document.getElementById('toggle-oblasts-layer');
@@ -130,20 +196,342 @@ const cityModeBtns = document.querySelectorAll('#city-mode-control .seg-btn');
 const cityChipsGrid = document.getElementById('city-chips-grid');
 const citySearchInput = document.getElementById('input-city-search');
 
+// Модальні вікна
+const modalNewProject = document.getElementById('modal-new-project');
+const modalProjects = document.getElementById('modal-projects');
+const dirtyBanner = document.getElementById('new-proj-dirty-banner');
+const draftSlotsList = document.getElementById('draft-slots-list');
+
 const mapEngine = new MapEngine('map');
 mapEngine.init();
 const renderer = new SimulationRenderer('sim-canvas', mapEngine);
 
-function formatHHMM(min) {
-  const norm = ((Math.floor(min) % 1440) + 1440) % 1440;
-  return `${String(Math.floor(norm / 60)).padStart(2, '0')}:${String(norm % 60).padStart(2, '0')}`;
+let toastTimer = null;
+function showToast(msg, isError = false) {
+  if (!toastEl) return;
+  toastEl.textContent = msg;
+  toastEl.classList.toggle('error', isError);
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 3200);
 }
 
-function formatHHMMSS(min) {
-  const sec = ((Math.floor(min * 60) % 86400) + 86400) % 86400;
-  return [Math.floor(sec / 3600), Math.floor((sec % 3600) / 60), sec % 60]
-    .map((n) => String(n).padStart(2, '0'))
-    .join(':');
+function getHudClockText(relativeMin = state.currentTimeMin) {
+  const { startTimeSeconds, useIntroWord, introWord, introWordMinutes } = projectState.hud;
+  if (useIntroWord && introWord?.trim() && relativeMin < Math.max(0.5, Number(introWordMinutes) || 3)) {
+    return introWord.trim();
+  }
+  return formatClockFromSeconds(startTimeSeconds + relativeMin * 60);
+}
+
+function getObjectTimeLabel(relativeMin) {
+  return formatClockFromSeconds(projectState.hud.startTimeSeconds + relativeMin * 60);
+}
+
+function syncHudInputsFromState() {
+  const titleEl = document.getElementById('input-event-title');
+  const dateEl = document.getElementById('input-event-date');
+  const subEl = document.getElementById('input-subtitles');
+  const wmEl = document.getElementById('input-watermark');
+
+  if (titleEl) titleEl.value = projectState.hud.title || '';
+  if (dateEl) dateEl.value = projectState.hud.date || '';
+  if (subEl) subEl.value = projectState.hud.subtitles || '';
+  if (wmEl) wmEl.value = projectState.hud.watermark || '';
+
+  document.getElementById('hud-title').textContent = projectState.hud.title || '';
+  document.getElementById('hud-date').textContent = projectState.hud.date || '';
+  document.getElementById('hud-subtitles').textContent = projectState.hud.subtitles || '';
+  document.getElementById('hud-watermark').textContent = projectState.hud.watermark || '';
+}
+
+function serializeProjectPayload() {
+  projectState.camera = mapEngine.getCameraState();
+  return {
+    version: '2.0',
+    hud: structuredClone(projectState.hud),
+    // Плоскі поля для зворотної сумісності зі старими JSON-файлами
+    title: projectState.hud.title,
+    date: projectState.hud.date,
+    subtitles: projectState.hud.subtitles,
+    watermark: projectState.hud.watermark,
+    objects: structuredClone(projectState.objects),
+    cameraKeyframes: structuredClone(projectState.cameraKeyframes),
+    layers: structuredClone(projectState.layers),
+    showOblasts: projectState.layers.showOblasts,
+    cityDisplayMode: projectState.layers.cityDisplayMode,
+    selectedCities: projectState.layers.selectedCities.slice(),
+    camera: structuredClone(projectState.camera),
+  };
+}
+
+function applyProjectData(data, { resetTime = true, fitCamera = false } = {}) {
+  if (!data || typeof data !== 'object') return;
+
+  // Підтримка як нового формату (data.hud), так і старого (.json без startTimeSeconds)
+  const hudSrc = data.hud || {};
+  projectState.hud = {
+    title: hudSrc.title ?? data.title ?? 'Комбінований удар по Україні',
+    date: hudSrc.date ?? data.date ?? getTodayUkrainianDate(),
+    subtitles: hudSrc.subtitles ?? data.subtitles ?? '',
+    watermark: hudSrc.watermark ?? data.watermark ?? 'ТРУХА ⚡ OSINT',
+    startTimeSeconds: Number.isFinite(Number(hudSrc.startTimeSeconds))
+      ? Number(hudSrc.startTimeSeconds)
+      : Number.isFinite(Number(data.startTimeSeconds))
+        ? Number(data.startTimeSeconds)
+        : 0, // старі файли без startTimeSeconds -> 00:00
+    useIntroWord: Boolean(hudSrc.useIntroWord),
+    introWord: typeof hudSrc.introWord === 'string' ? hudSrc.introWord : 'Вночі',
+    introWordMinutes: Number(hudSrc.introWordMinutes) || 3,
+  };
+
+  projectState.objects = Array.isArray(data.objects) ? structuredClone(data.objects) : [];
+  projectState.cameraKeyframes = Array.isArray(data.cameraKeyframes)
+    ? structuredClone(data.cameraKeyframes)
+    : [];
+
+  const layerSrc = data.layers || {};
+  projectState.layers = {
+    showOblasts: typeof layerSrc.showOblasts === 'boolean'
+      ? layerSrc.showOblasts
+      : typeof data.showOblasts === 'boolean'
+        ? data.showOblasts
+        : true,
+    cityDisplayMode: ['all', 'selected', 'none'].includes(layerSrc.cityDisplayMode || data.cityDisplayMode)
+      ? (layerSrc.cityDisplayMode || data.cityDisplayMode)
+      : 'all',
+    selectedCities: Array.isArray(layerSrc.selectedCities)
+      ? layerSrc.selectedCities.slice()
+      : Array.isArray(data.selectedCities)
+        ? data.selectedCities.slice()
+        : ['Київ'],
+  };
+
+  if (resetTime) {
+    state.currentTimeMin = 0;
+    state.isPlaying = false;
+    btnPlay.textContent = '▶';
+  }
+
+  state.selectedId = null;
+  syncHudInputsFromState();
+  syncMapLayers();
+  renderCityChips();
+  rebuildLists();
+  renderCameraKeyframes();
+  selectObject(null);
+
+  if (data.camera && mapEngine.map) {
+    mapEngine.map.jumpTo({
+      center: data.camera.center || [31.4, 48.5],
+      zoom: data.camera.zoom ?? 5.5,
+      pitch: data.camera.pitch ?? 0,
+      bearing: data.camera.bearing ?? 0,
+    });
+  } else if (fitCamera && mapEngine.map) {
+    mapEngine.map.flyTo({ center: [31.4, 48.5], zoom: 5.5, pitch: 0, bearing: 0, duration: 700 });
+  }
+
+  renderFrame();
+}
+
+// Автозбереження з debounce 400ms
+let autoSaveTimer = null;
+function markDirty() {
+  state.isDirty = true;
+  if (autosaveStatusEl) {
+    autosaveStatusEl.textContent = '● Збереження...';
+    autosaveStatusEl.classList.add('saving');
+    autosaveStatusEl.classList.remove('dirty');
+  }
+  autoSaveProject();
+}
+
+function autoSaveProject() {
+  clearTimeout(autoSaveTimer);
+  autoSaveTimer = setTimeout(() => {
+    try {
+      const payload = serializeProjectPayload();
+      localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(payload));
+      if (autosaveStatusEl) {
+        autosaveStatusEl.textContent = '● Збережено в браузері';
+        autosaveStatusEl.classList.remove('saving', 'dirty');
+      }
+    } catch (err) {
+      if (autosaveStatusEl) {
+        autosaveStatusEl.textContent = '⚠ Помилка автозбереження';
+        autosaveStatusEl.classList.add('dirty');
+      }
+      if (err?.name === 'QuotaExceededError') {
+        showToast('Пам’ять браузера переповнена. Завантажте проєкт у .json.', true);
+      }
+    }
+  }, 400);
+}
+
+function loadAutoSaveIfExists() {
+  try {
+    const raw = localStorage.getItem(AUTOSAVE_KEY);
+    if (!raw) return false;
+    const data = JSON.parse(raw);
+    if (!data || typeof data !== 'object' || !Array.isArray(data.objects)) return false;
+    applyProjectData(data, { resetTime: true });
+    state.isDirty = false;
+    if (autosaveStatusEl) {
+      autosaveStatusEl.textContent = '● Збережено в браузері';
+    }
+    return true;
+  } catch (err) {
+    console.warn('Не вдалося відновити автозбереження:', err);
+    return false;
+  }
+}
+
+// Експорт / Імпорт JSON
+function exportCurrentProjectJson() {
+  const payload = serializeProjectPayload();
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `osint-scenario-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  state.isDirty = false;
+  showToast('Проєкт експортовано у .json');
+}
+
+// Локальні слоти чернеток («Проєкти» — до 5 слотів)
+function readDraftSlots() {
+  try {
+    const raw = localStorage.getItem(SLOTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeDraftSlots(slots) {
+  try {
+    localStorage.setItem(SLOTS_KEY, JSON.stringify(slots));
+    return true;
+  } catch (err) {
+    if (err?.name === 'QuotaExceededError') {
+      showToast('Сховище браузера переповнене! Завантажте проєкт у файл .json.', true);
+    } else {
+      showToast('Помилка збереження чернетки.', true);
+    }
+    return false;
+  }
+}
+
+function renderDraftSlots() {
+  if (!draftSlotsList) return;
+  const slots = readDraftSlots();
+  if (slots.length === 0) {
+    draftSlotsList.innerHTML = '<div class="slot-empty">Немає збережених чернеток. Натисніть кнопку вище, щоб зберегти поточну сцену.</div>';
+    return;
+  }
+
+  draftSlotsList.innerHTML = slots
+    .map((slot) => {
+      const savedTime = new Date(slot.savedAt).toLocaleString('uk-UA', {
+        day: '2-digit',
+        month: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      const count = Array.isArray(slot.data?.objects) ? slot.data.objects.length : 0;
+      const title = slot.data?.hud?.title || slot.data?.title || 'Без назви';
+      const date = slot.data?.hud?.date || slot.data?.date || '';
+      return `
+        <div class="draft-slot-card">
+          <div class="draft-slot-info">
+            <div class="draft-slot-title">${title}</div>
+            <div class="draft-slot-meta">${date} · ${count} цілей · ${savedTime}</div>
+          </div>
+          <div class="draft-slot-actions">
+            <button type="button" class="header-btn primary" data-open-slot="${slot.id}">Відкрити</button>
+            <button type="button" class="header-btn danger" data-delete-slot="${slot.id}" title="Видалити чернетку">🗑</button>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  draftSlotsList.querySelectorAll('[data-open-slot]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const found = readDraftSlots().find((s) => s.id === btn.dataset.openSlot);
+      if (!found) return;
+      applyProjectData(found.data, { resetTime: true });
+      state.isDirty = false;
+      autoSaveProject();
+      closeModal(modalProjects);
+      showToast(`Відкрито чернетку: ${found.data?.hud?.title || 'Проєкт'}`);
+    });
+  });
+
+  draftSlotsList.querySelectorAll('[data-delete-slot]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const updated = readDraftSlots().filter((s) => s.id !== btn.dataset.deleteSlot);
+      writeDraftSlots(updated);
+      renderDraftSlots();
+    });
+  });
+}
+
+function saveCurrentToDraftSlot() {
+  const slots = readDraftSlots();
+  if (slots.length >= MAX_DRAFT_SLOTS) {
+    const oldest = slots[slots.length - 1];
+    const ok = confirm(
+      `Досягнуто ліміту (${MAX_DRAFT_SLOTS} чернеток). Перезаписати найстарішу: «${oldest?.data?.hud?.title || 'Без назви'}»?`
+    );
+    if (!ok) return;
+    slots.pop();
+  }
+
+  const newSlot = {
+    id: `slot_${Date.now()}`,
+    savedAt: Date.now(),
+    data: serializeProjectPayload(),
+  };
+  slots.unshift(newSlot);
+  if (writeDraftSlots(slots)) {
+    state.isDirty = false;
+    renderDraftSlots();
+    showToast('Поточну сцену збережено в локальну чернетку');
+  }
+}
+
+// Керування модальними вікнами
+function openModal(modalEl) {
+  modalEl?.classList.add('open');
+}
+
+function closeModal(modalEl) {
+  modalEl?.classList.remove('open');
+}
+
+function openNewProjectModal() {
+  if (dirtyBanner) {
+    dirtyBanner.style.display = state.isDirty ? 'flex' : 'none';
+  }
+  const npTitle = document.getElementById('np-event-title');
+  const npDate = document.getElementById('np-event-date');
+  const npTime = document.getElementById('np-start-time');
+  const npUseWord = document.getElementById('np-use-intro-word');
+  const npWordRow = document.getElementById('np-intro-word-row');
+
+  if (npTitle) npTitle.value = '';
+  if (npDate) npDate.value = getTodayUkrainianDate();
+  if (npTime) npTime.value = '02:00';
+  if (npUseWord) npUseWord.checked = false;
+  if (npWordRow) npWordRow.style.display = 'none';
+
+  openModal(modalNewProject);
 }
 
 function haversineKm(c1, c2) {
@@ -157,70 +545,12 @@ function haversineKm(c1, c2) {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-function saveAutoState() {
-  try {
-    localStorage.setItem(
-      AUTOSAVE_KEY,
-      JSON.stringify({
-        title: document.getElementById('input-event-title')?.value,
-        date: document.getElementById('input-event-date')?.value,
-        subtitles: document.getElementById('input-subtitles')?.value,
-        watermark: document.getElementById('input-watermark')?.value,
-        objects: state.objects,
-        cameraKeyframes: state.cameraKeyframes,
-        showOblasts: state.showOblasts,
-        cityDisplayMode: state.cityDisplayMode,
-        selectedCities: state.selectedCities,
-      })
-    );
-  } catch (e) {
-    console.warn('localStorage autosave skipped:', e);
-  }
-}
-
-function loadAutoState() {
-  try {
-    const raw = localStorage.getItem(AUTOSAVE_KEY);
-    if (!raw) return;
-    const data = JSON.parse(raw);
-    if (Array.isArray(data.objects)) state.objects = data.objects;
-    if (Array.isArray(data.cameraKeyframes)) state.cameraKeyframes = data.cameraKeyframes;
-    if (typeof data.showOblasts === 'boolean') state.showOblasts = data.showOblasts;
-    if (['all', 'selected', 'none'].includes(data.cityDisplayMode)) {
-      state.cityDisplayMode = data.cityDisplayMode;
-    }
-    if (Array.isArray(data.selectedCities)) state.selectedCities = data.selectedCities;
-    if (data.title) {
-      document.getElementById('input-event-title').value = data.title;
-      document.getElementById('hud-title').textContent = data.title;
-    }
-    if (data.date) {
-      document.getElementById('input-event-date').value = data.date;
-      document.getElementById('hud-date').textContent = data.date;
-    }
-    if (data.subtitles) {
-      document.getElementById('input-subtitles').value = data.subtitles;
-      document.getElementById('hud-subtitles').textContent = data.subtitles;
-    }
-    if (data.watermark) {
-      document.getElementById('input-watermark').value = data.watermark;
-      document.getElementById('hud-watermark').textContent = data.watermark;
-    }
-  } catch (e) {
-    console.warn('localStorage load failed:', e);
-  }
-}
-
 function syncMapLayers() {
-  if (toggleOblastsEl) toggleOblastsEl.checked = state.showOblasts;
+  if (toggleOblastsEl) toggleOblastsEl.checked = projectState.layers.showOblasts;
   cityModeBtns.forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.mode === state.cityDisplayMode);
+    btn.classList.toggle('active', btn.dataset.mode === projectState.layers.cityDisplayMode);
   });
-  mapEngine.applyLayerSettings({
-    showOblasts: state.showOblasts,
-    cityDisplayMode: state.cityDisplayMode,
-    selectedCities: state.selectedCities,
-  });
+  mapEngine.applyLayerSettings(projectState.layers);
 }
 
 function renderCityChips() {
@@ -230,7 +560,7 @@ function renderCityChips() {
 
   cityChipsGrid.innerHTML = filtered
     .map((c) => {
-      const isActive = state.selectedCities.includes(c.name);
+      const isActive = projectState.layers.selectedCities.includes(c.name);
       return `<button type="button" class="city-chip ${isActive ? 'active' : ''}" data-city="${c.name}">${c.name}</button>`;
     })
     .join('');
@@ -238,24 +568,25 @@ function renderCityChips() {
   cityChipsGrid.querySelectorAll('.city-chip').forEach((chip) => {
     chip.addEventListener('click', () => {
       const name = chip.dataset.city;
-      if (state.selectedCities.includes(name)) {
-        state.selectedCities = state.selectedCities.filter((n) => n !== name);
+      const list = projectState.layers.selectedCities;
+      if (list.includes(name)) {
+        projectState.layers.selectedCities = list.filter((n) => n !== name);
       } else {
-        state.selectedCities.push(name);
+        list.push(name);
       }
-      if (state.cityDisplayMode !== 'selected') {
-        state.cityDisplayMode = 'selected';
+      if (projectState.layers.cityDisplayMode !== 'selected') {
+        projectState.layers.cityDisplayMode = 'selected';
       }
       syncMapLayers();
       renderCityChips();
-      saveAutoState();
+      markDirty();
     });
   });
 }
 
 function autoSelectTargetCities() {
   const matched = new Set();
-  state.objects.forEach((obj) => {
+  projectState.objects.forEach((obj) => {
     if (!obj.waypoints || obj.waypoints.length === 0) return;
     const endPt = obj.waypoints[obj.waypoints.length - 1];
     UKRAINE_CITIES.forEach((city) => {
@@ -264,11 +595,11 @@ function autoSelectTargetCities() {
       }
     });
   });
-  state.selectedCities = Array.from(matched);
-  state.cityDisplayMode = 'selected';
+  projectState.layers.selectedCities = Array.from(matched);
+  projectState.layers.cityDisplayMode = 'selected';
   syncMapLayers();
   renderCityChips();
-  saveAutoState();
+  markDirty();
 }
 
 function findSnapPoint(x, y, threshold = 18) {
@@ -291,25 +622,25 @@ function smoothstep(t) {
   return c * c * (3 - 2 * c);
 }
 
-function applyCameraKeyframes(currentMinute) {
-  const kfs = state.cameraKeyframes;
+function applyCameraKeyframes(relMin) {
+  const kfs = projectState.cameraKeyframes;
   if (!mapEngine.map || kfs.length < 2) return;
   const sorted = kfs.slice().sort((a, b) => a.time - b.time);
 
   let prev = sorted[0];
   let next = sorted[sorted.length - 1];
 
-  if (currentMinute <= prev.time) {
+  if (relMin <= prev.time) {
     mapEngine.map.jumpTo({ center: prev.center, zoom: prev.zoom, pitch: prev.pitch, bearing: prev.bearing });
     return;
   }
-  if (currentMinute >= next.time) {
+  if (relMin >= next.time) {
     mapEngine.map.jumpTo({ center: next.center, zoom: next.zoom, pitch: next.pitch, bearing: next.bearing });
     return;
   }
 
   for (let i = 0; i < sorted.length - 1; i++) {
-    if (currentMinute >= sorted[i].time && currentMinute <= sorted[i + 1].time) {
+    if (relMin >= sorted[i].time && relMin <= sorted[i + 1].time) {
       prev = sorted[i];
       next = sorted[i + 1];
       break;
@@ -317,7 +648,7 @@ function applyCameraKeyframes(currentMinute) {
   }
 
   const span = Math.max(0.0001, next.time - prev.time);
-  const t = smoothstep((currentMinute - prev.time) / span);
+  const t = smoothstep((relMin - prev.time) / span);
   mapEngine.map.jumpTo({
     center: [
       prev.center[0] + (next.center[0] - prev.center[0]) * t,
@@ -331,30 +662,29 @@ function applyCameraKeyframes(currentMinute) {
 
 function renderCameraKeyframes() {
   if (!cameraTrackLane) return;
-  const totalSpan = END_MIN - START_MIN;
-  cameraTrackLane.innerHTML = state.cameraKeyframes
+  cameraTrackLane.innerHTML = projectState.cameraKeyframes
     .map((kf) => {
-      const leftPct = Math.max(0, Math.min(100, ((kf.time - START_MIN) / totalSpan) * 100));
-      return `<div class="kf-marker" data-id="${kf.id}" style="left:${leftPct}%;" title="${formatHHMM(kf.time)} · zoom ${kf.zoom} · pitch ${kf.pitch}°"></div>`;
+      const leftPct = Math.max(0, Math.min(100, (kf.time / TIMELINE_DURATION_MIN) * 100));
+      return `<div class="kf-marker" data-id="${kf.id}" style="left:${leftPct}%;" title="${getObjectTimeLabel(kf.time)} · zoom ${kf.zoom} · pitch ${kf.pitch}°"></div>`;
     })
     .join('');
 
   cameraTrackLane.querySelectorAll('.kf-marker').forEach((el) => {
     const id = el.dataset.id;
-    const kf = state.cameraKeyframes.find((k) => k.id === id);
+    const kf = projectState.cameraKeyframes.find((k) => k.id === id);
     if (!kf) return;
 
     el.addEventListener('click', (e) => {
       e.stopPropagation();
-      state.currentMinute = kf.time;
+      state.currentTimeMin = kf.time;
       mapEngine.map?.jumpTo({ center: kf.center, zoom: kf.zoom, pitch: kf.pitch, bearing: kf.bearing });
       renderFrame();
     });
 
     el.addEventListener('contextmenu', (e) => {
       e.preventDefault();
-      state.cameraKeyframes = state.cameraKeyframes.filter((k) => k.id !== id);
-      saveAutoState();
+      projectState.cameraKeyframes = projectState.cameraKeyframes.filter((k) => k.id !== id);
+      markDirty();
       renderCameraKeyframes();
     });
 
@@ -364,13 +694,13 @@ function renderCameraKeyframes() {
       const laneRect = cameraTrackLane.getBoundingClientRect();
       const onMove = (ev) => {
         const ratio = Math.max(0, Math.min(1, (ev.clientX - laneRect.left) / laneRect.width));
-        kf.time = START_MIN + ratio * totalSpan;
+        kf.time = ratio * TIMELINE_DURATION_MIN;
         el.style.left = `${ratio * 100}%`;
       };
       const onUp = () => {
         window.removeEventListener('mousemove', onMove);
         window.removeEventListener('mouseup', onUp);
-        saveAutoState();
+        markDirty();
       };
       window.addEventListener('mousemove', onMove);
       window.addEventListener('mouseup', onUp);
@@ -380,27 +710,29 @@ function renderCameraKeyframes() {
 
 function addCameraKeyframe() {
   const cam = mapEngine.getCameraState();
-  state.cameraKeyframes.push({
+  projectState.cameraKeyframes.push({
     id: `kf_${Date.now()}`,
-    time: Number(state.currentMinute.toFixed(2)),
+    time: Number(state.currentTimeMin.toFixed(2)),
     center: cam.center,
     zoom: cam.zoom,
     pitch: cam.pitch,
     bearing: cam.bearing,
     easing: 'easeInOut',
   });
-  saveAutoState();
+  markDirty();
   renderCameraKeyframes();
 }
 
 function renderFrame() {
-  hudClock.textContent = formatHHMM(state.currentMinute);
-  timeReadout.textContent = formatHHMMSS(state.currentMinute);
-  scrubber.value = state.currentMinute;
+  hudClock.textContent = getHudClockText(state.currentTimeMin);
+  timeReadout.textContent = formatClockHHMMSSFromSeconds(
+    projectState.hud.startTimeSeconds + state.currentTimeMin * 60
+  );
+  scrubber.value = state.currentTimeMin;
 
   const { activeTypes, activeLogs } = renderer.render(
-    state.objects,
-    state.currentMinute,
+    projectState.objects,
+    state.currentTimeMin,
     state.drawingPoints,
     state.drawingType,
     {
@@ -436,12 +768,12 @@ function loop(ts) {
     if (lastTs === null) lastTs = ts;
     const dt = Math.min((ts - lastTs) / 1000, 0.1);
     lastTs = ts;
-    state.currentMinute += dt * state.speed;
-    if (state.cameraKeyframes.length >= 2) {
-      applyCameraKeyframes(state.currentMinute);
+    state.currentTimeMin += dt * state.speed;
+    if (projectState.cameraKeyframes.length >= 2) {
+      applyCameraKeyframes(state.currentTimeMin);
     }
-    if (state.currentMinute >= END_MIN) {
-      state.currentMinute = END_MIN;
+    if (state.currentTimeMin >= TIMELINE_DURATION_MIN) {
+      state.currentTimeMin = TIMELINE_DURATION_MIN;
       state.isPlaying = false;
       btnPlay.textContent = '▶';
     }
@@ -474,9 +806,9 @@ window.addEventListener('resize', resizeStage);
 setTimeout(resizeStage, 60);
 
 function rebuildLists() {
-  sceneCountEl.textContent = state.objects.length;
+  sceneCountEl.textContent = projectState.objects.length;
 
-  sceneListEl.innerHTML = state.objects
+  sceneListEl.innerHTML = projectState.objects
     .map((obj) => {
       const st = OBJECT_STYLES[obj.type] || OBJECT_STYLES.kh101;
       const sel = obj.id === state.selectedId ? 'selected' : '';
@@ -486,7 +818,7 @@ function rebuildLists() {
             <span class="scene-item-dot" style="background:${st.color}; box-shadow:0 0 6px ${st.glow};"></span>
             <span class="scene-item-title">${obj.label}</span>
           </div>
-          <span class="scene-item-meta">${formatHHMM(obj.startTime)} · x${obj.count}</span>
+          <span class="scene-item-meta">${getObjectTimeLabel(obj.startTime)} · x${obj.count}</span>
         </div>`;
     })
     .join('');
@@ -495,12 +827,11 @@ function rebuildLists() {
     el.addEventListener('click', () => selectObject(el.dataset.id));
   });
 
-  const totalSpan = END_MIN - START_MIN;
-  timelineTracksEl.innerHTML = state.objects
+  timelineTracksEl.innerHTML = projectState.objects
     .map((obj) => {
       const st = OBJECT_STYLES[obj.type] || OBJECT_STYLES.kh101;
-      const leftPct = Math.max(0, ((obj.startTime - START_MIN) / totalSpan) * 100);
-      const widthPct = Math.max(4, (obj.duration / totalSpan) * 100);
+      const leftPct = Math.max(0, (obj.startTime / TIMELINE_DURATION_MIN) * 100);
+      const widthPct = Math.max(4, (obj.duration / TIMELINE_DURATION_MIN) * 100);
       const sel = obj.id === state.selectedId ? 'selected' : '';
       return `
         <div class="track-row ${sel}" data-id="${obj.id}">
@@ -520,17 +851,17 @@ function rebuildLists() {
 }
 
 function duplicateSelectedObject(offsetMin = 10) {
-  const obj = state.objects.find((o) => o.id === state.selectedId);
+  const obj = projectState.objects.find((o) => o.id === state.selectedId);
   if (!obj) return;
   const copy = structuredClone(obj);
   copy.id = `obj_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
-  copy.startTime = Math.min(END_MIN - 2, obj.startTime + offsetMin);
+  copy.startTime = Math.min(TIMELINE_DURATION_MIN - 2, obj.startTime + offsetMin);
   copy.label = obj.label.includes('Хвиля') ? `${obj.label} +` : `${obj.label} (Хвиля 2)`;
   if (offsetMin === 0) {
     copy.waypoints = copy.waypoints.map((pt) => [pt[0] + 0.03, pt[1] + 0.03]);
   }
-  state.objects.push(copy);
-  saveAutoState();
+  projectState.objects.push(copy);
+  markDirty();
   selectObject(copy.id);
   renderFrame();
 }
@@ -539,7 +870,7 @@ function selectObject(id) {
   state.selectedId = id;
   state.hoveredNodeIdx = -1;
   rebuildLists();
-  const obj = state.objects.find((o) => o.id === id);
+  const obj = projectState.objects.find((o) => o.id === id);
   if (!obj) {
     inspectorPanel.innerHTML = '<div class="inspector-empty">Оберіть об\'єкт у списку зліва або клікніть по траєкторії на карті.</div>';
     renderFrame();
@@ -571,8 +902,8 @@ function selectObject(id) {
       </div>
     </div>
     <div class="form-group">
-      <label>Час старту (${formatHHMM(obj.startTime)})</label>
-      <input type="range" id="obj-start" class="timeline-scrubber" min="${START_MIN}" max="${END_MIN - 1}" value="${obj.startTime}" />
+      <label>Час старту (${getObjectTimeLabel(obj.startTime)})</label>
+      <input type="range" id="obj-start" class="timeline-scrubber" min="0" max="${TIMELINE_DURATION_MIN - 1}" value="${obj.startTime}" />
     </div>
     <div class="form-group">
       <label>Зсув дублювання хвилі</label>
@@ -596,25 +927,25 @@ function selectObject(id) {
 
   document.getElementById('obj-label').addEventListener('input', (e) => {
     obj.label = e.target.value;
-    saveAutoState();
+    markDirty();
     rebuildLists();
     renderFrame();
   });
   document.getElementById('obj-count').addEventListener('input', (e) => {
     obj.count = Math.max(1, Math.min(20, Number(e.target.value) || 1));
-    saveAutoState();
+    markDirty();
     rebuildLists();
     renderFrame();
   });
   document.getElementById('obj-duration').addEventListener('input', (e) => {
     obj.duration = Math.max(1, Number(e.target.value) || 1);
-    saveAutoState();
+    markDirty();
     rebuildLists();
     renderFrame();
   });
   document.getElementById('obj-start').addEventListener('input', (e) => {
     obj.startTime = Number(e.target.value);
-    saveAutoState();
+    markDirty();
     rebuildLists();
     renderFrame();
   });
@@ -624,7 +955,7 @@ function selectObject(id) {
     if (!preset) return;
     obj.waypoints[0] = preset.coords.slice();
     mapEngine.map?.easeTo({ center: preset.coords, duration: 500 });
-    saveAutoState();
+    markDirty();
     renderFrame();
   });
   inspectorPanel.querySelectorAll('.wave-chip').forEach((chip) => {
@@ -636,9 +967,9 @@ function selectObject(id) {
   });
   document.getElementById('btn-duplicate-obj').addEventListener('click', () => duplicateSelectedObject(state.dupOffsetMin));
   document.getElementById('btn-delete-obj').addEventListener('click', () => {
-    state.objects = state.objects.filter((o) => o.id !== obj.id);
+    projectState.objects = projectState.objects.filter((o) => o.id !== obj.id);
     state.selectedId = null;
-    saveAutoState();
+    markDirty();
     selectObject(null);
     rebuildLists();
     renderFrame();
@@ -666,12 +997,12 @@ function finishDrawing() {
     type: state.drawingType,
     label: st.label,
     count: st.category === 'aircraft' ? 1 : 3,
-    startTime: Math.round(state.currentMinute),
+    startTime: Math.round(state.currentTimeMin),
     duration: st.category === 'aircraft' ? 20 : 10,
     waypoints: state.drawingPoints.slice(),
   };
-  state.objects.push(newObj);
-  saveAutoState();
+  projectState.objects.push(newObj);
+  markDirty();
   cancelDrawing();
   selectObject(newObj.id);
   renderFrame();
@@ -694,7 +1025,7 @@ function drawHudToCanvas(ctx, w, h, activeTypes, activeLogs) {
 
   const title = document.getElementById('hud-title')?.textContent || '';
   const date = document.getElementById('hud-date')?.textContent || '';
-  const clock = document.getElementById('hud-clock')?.textContent || '';
+  const clock = getHudClockText(state.currentTimeMin);
   const subtitle = document.getElementById('hud-subtitles')?.textContent || '';
   const watermark = document.getElementById('hud-watermark')?.textContent || '';
 
@@ -804,7 +1135,7 @@ async function startVideoExport() {
   state.isExporting = true;
   state.isPlaying = false;
   btnPlay.textContent = '▶';
-  state.currentMinute = START_MIN;
+  state.currentTimeMin = 0;
 
   const w = state.aspect === '9:16' ? 1080 : 1920;
   const h = state.aspect === '9:16' ? 1920 : 1080;
@@ -836,14 +1167,16 @@ async function startVideoExport() {
       return;
     }
 
-    if (state.cameraKeyframes.length >= 2) {
-      applyCameraKeyframes(state.currentMinute);
+    if (projectState.cameraKeyframes.length >= 2) {
+      applyCameraKeyframes(state.currentTimeMin);
     }
 
-    const res = renderer.render(state.objects, state.currentMinute, [], null, {});
-    hudClock.textContent = formatHHMM(state.currentMinute);
-    timeReadout.textContent = formatHHMMSS(state.currentMinute);
-    scrubber.value = state.currentMinute;
+    const res = renderer.render(projectState.objects, state.currentTimeMin, [], null, {});
+    hudClock.textContent = getHudClockText(state.currentTimeMin);
+    timeReadout.textContent = formatClockHHMMSSFromSeconds(
+      projectState.hud.startTimeSeconds + state.currentTimeMin * 60
+    );
+    scrubber.value = state.currentTimeMin;
 
     eCtx.clearRect(0, 0, w, h);
     eCtx.fillStyle = '#0B0D10';
@@ -853,12 +1186,12 @@ async function startVideoExport() {
     eCtx.drawImage(renderer.canvas, 0, 0, w, h);
     drawHudToCanvas(eCtx, w, h, res.activeTypes, res.activeLogs);
 
-    const pct = Math.min(100, Math.round(((state.currentMinute - START_MIN) / (END_MIN - START_MIN)) * 100));
+    const pct = Math.min(100, Math.round((state.currentTimeMin / TIMELINE_DURATION_MIN) * 100));
     if (exportStatusText) exportStatusText.textContent = `Рендер відео: ${pct}%...`;
     if (exportProgressFill) exportProgressFill.style.width = `${pct}%`;
 
-    state.currentMinute += (1 / 60) * state.speed;
-    if (state.currentMinute >= END_MIN) {
+    state.currentTimeMin += (1 / 60) * state.speed;
+    if (state.currentTimeMin >= TIMELINE_DURATION_MIN) {
       state.isExporting = false;
       recorder.stop();
       return;
@@ -868,7 +1201,7 @@ async function startVideoExport() {
 
   recorder.onstop = () => {
     exportOverlay?.classList.remove('active');
-    if (chunks.length > 0 && state.currentMinute >= END_MIN - 0.1) {
+    if (chunks.length > 0 && state.currentTimeMin >= TIMELINE_DURATION_MIN - 0.1) {
       const blob = new Blob(chunks, { type: mime });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -894,7 +1227,7 @@ setTimeout(() => {
     state.snapTarget = state.drawingType || state.draggingNodeIdx !== -1 ? snap : null;
 
     if (state.draggingNodeIdx !== -1 && state.selectedId) {
-      const obj = state.objects.find((o) => o.id === state.selectedId);
+      const obj = projectState.objects.find((o) => o.id === state.selectedId);
       if (obj) {
         const coords = snap ? snap.coords.slice() : [e.lngLat.lng, e.lngLat.lat];
         obj.waypoints[state.draggingNodeIdx] = coords;
@@ -904,7 +1237,7 @@ setTimeout(() => {
     }
 
     if (!state.drawingType && state.selectedId) {
-      const obj = state.objects.find((o) => o.id === state.selectedId);
+      const obj = projectState.objects.find((o) => o.id === state.selectedId);
       const idx = renderer.hitTestNode(obj, e.point.x, e.point.y, 10);
       state.hoveredNodeIdx = idx;
       map.getCanvas().style.cursor = idx !== -1 ? 'grab' : '';
@@ -916,7 +1249,7 @@ setTimeout(() => {
 
   map.on('mousedown', (e) => {
     if (e.originalEvent.button !== 0 || state.drawingType || !state.selectedId) return;
-    const obj = state.objects.find((o) => o.id === state.selectedId);
+    const obj = projectState.objects.find((o) => o.id === state.selectedId);
     const idx = renderer.hitTestNode(obj, e.point.x, e.point.y, 10);
     if (idx !== -1) {
       state.draggingNodeIdx = idx;
@@ -931,20 +1264,20 @@ setTimeout(() => {
       state.snapTarget = null;
       map.dragPan.enable();
       map.getCanvas().style.cursor = state.hoveredNodeIdx !== -1 ? 'grab' : '';
-      saveAutoState();
+      markDirty();
       renderFrame();
     }
   });
 
   map.on('contextmenu', (e) => {
     if (state.drawingType || !state.selectedId) return;
-    const obj = state.objects.find((o) => o.id === state.selectedId);
+    const obj = projectState.objects.find((o) => o.id === state.selectedId);
     const idx = renderer.hitTestNode(obj, e.point.x, e.point.y, 10);
     if (idx !== -1 && obj.waypoints.length > 2) {
       e.preventDefault();
       obj.waypoints.splice(idx, 1);
       state.hoveredNodeIdx = -1;
-      saveAutoState();
+      markDirty();
       renderFrame();
     }
   });
@@ -959,19 +1292,19 @@ setTimeout(() => {
     }
 
     if (state.selectedId) {
-      const obj = state.objects.find((o) => o.id === state.selectedId);
+      const obj = projectState.objects.find((o) => o.id === state.selectedId);
       if (obj && renderer.hitTestNode(obj, e.point.x, e.point.y, 10) === -1) {
         const segIdx = renderer.hitTestSegment(obj, e.point.x, e.point.y, 8);
         if (segIdx !== -1) {
           obj.waypoints.splice(segIdx + 1, 0, [e.lngLat.lng, e.lngLat.lat]);
-          saveAutoState();
+          markDirty();
           renderFrame();
           return;
         }
       }
     }
 
-    const hitObj = renderer.hitTestObject(state.objects, e.point.x, e.point.y, 10);
+    const hitObj = renderer.hitTestObject(projectState.objects, e.point.x, e.point.y, 10);
     if (hitObj) selectObject(hitObj.id);
   });
 
@@ -980,20 +1313,102 @@ setTimeout(() => {
     e.preventDefault();
     finishDrawing();
   });
+
+  map.on('moveend', () => {
+    autoSaveProject();
+  });
 }, 250);
+
+// Обробники модальних вікон («+ Новий проєкт» та «📁 Проєкти»)
+document.getElementById('btn-new-project')?.addEventListener('click', openNewProjectModal);
+document.getElementById('btn-dirty-export-json')?.addEventListener('click', exportCurrentProjectJson);
+
+document.getElementById('np-use-intro-word')?.addEventListener('change', (e) => {
+  const row = document.getElementById('np-intro-word-row');
+  if (row) row.style.display = e.target.checked ? 'grid' : 'none';
+});
+
+document.querySelectorAll('.preset-card').forEach((card) => {
+  card.addEventListener('click', () => {
+    document.querySelectorAll('.preset-card').forEach((c) => c.classList.remove('active'));
+    card.classList.add('active');
+    const radio = card.querySelector('input[type="radio"]');
+    if (radio) radio.checked = true;
+  });
+});
+
+document.getElementById('btn-confirm-new-project')?.addEventListener('click', () => {
+  const titleVal = document.getElementById('np-event-title')?.value.trim() || 'Нова операція';
+  const dateVal = document.getElementById('np-event-date')?.value.trim() || getTodayUkrainianDate();
+  const timeVal = document.getElementById('np-start-time')?.value || '02:00';
+  const useIntroWord = Boolean(document.getElementById('np-use-intro-word')?.checked);
+  const introWord = document.getElementById('np-intro-word')?.value.trim() || 'Вночі';
+  const introWordMinutes = Math.max(1, Number(document.getElementById('np-intro-minutes')?.value) || 3);
+  const preset = document.querySelector('input[name="np-preset"]:checked')?.value || 'empty';
+
+  const startSec = timeStringToSeconds(timeVal);
+  const newObjects = preset === 'demo' ? createDemoObjects(0) : [];
+
+  applyProjectData(
+    {
+      hud: {
+        title: titleVal,
+        date: dateVal,
+        subtitles: preset === 'demo'
+          ? `${timeVal}. Зафіксовано виліт Ту-22М3 та підготовку ракетних пусків.`
+          : '',
+        watermark: projectState.hud.watermark || 'ТРУХА ⚡ OSINT',
+        startTimeSeconds: startSec,
+        useIntroWord,
+        introWord,
+        introWordMinutes,
+      },
+      objects: newObjects,
+      cameraKeyframes: [],
+      layers: structuredClone(projectState.layers),
+      camera: { center: [31.4, 48.5], zoom: 5.5, pitch: 0, bearing: 0 },
+    },
+    { resetTime: true, fitCamera: true }
+  );
+
+  state.isDirty = false;
+  autoSaveProject();
+  closeModal(modalNewProject);
+  showToast(preset === 'demo' ? 'Завантажено демо-сценарій' : 'Створено чистий проєкт');
+});
+
+document.getElementById('btn-open-projects')?.addEventListener('click', () => {
+  renderDraftSlots();
+  openModal(modalProjects);
+});
+
+document.getElementById('btn-save-draft-slot')?.addEventListener('click', saveCurrentToDraftSlot);
+
+document.querySelectorAll('[data-close-modal]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const id = btn.dataset.closeModal;
+    closeModal(document.getElementById(id));
+  });
+});
+
+[modalNewProject, modalProjects].forEach((backdrop) => {
+  backdrop?.addEventListener('click', (e) => {
+    if (e.target === backdrop) closeModal(backdrop);
+  });
+});
 
 // Обробники панелі «Шари карти»
 toggleOblastsEl?.addEventListener('change', (e) => {
-  state.showOblasts = e.target.checked;
+  projectState.layers.showOblasts = e.target.checked;
   syncMapLayers();
-  saveAutoState();
+  markDirty();
 });
 
 cityModeBtns.forEach((btn) => {
   btn.addEventListener('click', () => {
-    state.cityDisplayMode = btn.dataset.mode;
+    projectState.layers.cityDisplayMode = btn.dataset.mode;
     syncMapLayers();
-    saveAutoState();
+    markDirty();
   });
 });
 
@@ -1005,19 +1420,19 @@ citySearchInput?.addEventListener('input', (e) => {
 });
 
 document.getElementById('btn-cities-select-all')?.addEventListener('click', () => {
-  state.selectedCities = UKRAINE_CITIES.map((c) => c.name);
-  state.cityDisplayMode = 'selected';
+  projectState.layers.selectedCities = UKRAINE_CITIES.map((c) => c.name);
+  projectState.layers.cityDisplayMode = 'selected';
   syncMapLayers();
   renderCityChips();
-  saveAutoState();
+  markDirty();
 });
 
 document.getElementById('btn-cities-clear')?.addEventListener('click', () => {
-  state.selectedCities = [];
-  state.cityDisplayMode = 'selected';
+  projectState.layers.selectedCities = [];
+  projectState.layers.cityDisplayMode = 'selected';
   syncMapLayers();
   renderCityChips();
-  saveAutoState();
+  markDirty();
 });
 
 // Кнопки панелей
@@ -1048,37 +1463,41 @@ document.getElementById('btn-cancel-export')?.addEventListener('click', () => {
 });
 
 document.getElementById('input-event-title').addEventListener('input', (e) => {
+  projectState.hud.title = e.target.value;
   document.getElementById('hud-title').textContent = e.target.value;
-  saveAutoState();
+  markDirty();
 });
 document.getElementById('input-event-date').addEventListener('input', (e) => {
+  projectState.hud.date = e.target.value;
   document.getElementById('hud-date').textContent = e.target.value;
-  saveAutoState();
+  markDirty();
 });
 document.getElementById('input-subtitles').addEventListener('input', (e) => {
+  projectState.hud.subtitles = e.target.value;
   document.getElementById('hud-subtitles').textContent = e.target.value;
-  saveAutoState();
+  markDirty();
 });
 document.getElementById('input-watermark').addEventListener('input', (e) => {
+  projectState.hud.watermark = e.target.value;
   document.getElementById('hud-watermark').textContent = e.target.value;
-  saveAutoState();
+  markDirty();
 });
 
 btnPlay.addEventListener('click', () => {
-  if (state.currentMinute >= END_MIN) state.currentMinute = START_MIN;
+  if (state.currentTimeMin >= TIMELINE_DURATION_MIN) state.currentTimeMin = 0;
   state.isPlaying = !state.isPlaying;
   btnPlay.textContent = state.isPlaying ? '⏸' : '▶';
 });
 document.getElementById('btn-reset-time').addEventListener('click', () => {
   state.isPlaying = false;
   btnPlay.textContent = '▶';
-  state.currentMinute = START_MIN;
+  state.currentTimeMin = 0;
   renderFrame();
 });
 scrubber.addEventListener('input', (e) => {
-  state.currentMinute = Number(e.target.value);
-  if (state.cameraKeyframes.length >= 2) {
-    applyCameraKeyframes(state.currentMinute);
+  state.currentTimeMin = Number(e.target.value);
+  if (projectState.cameraKeyframes.length >= 2) {
+    applyCameraKeyframes(state.currentTimeMin);
   }
   renderFrame();
 });
@@ -1108,24 +1527,7 @@ document.getElementById('btn-preview-mode').addEventListener('click', () => setP
 document.getElementById('btn-exit-preview').addEventListener('click', () => setPreview(false));
 document.getElementById('btn-fit-map').addEventListener('click', () => mapEngine.fitUkraine());
 
-document.getElementById('btn-export-json').addEventListener('click', () => {
-  const payload = {
-    title: document.getElementById('input-event-title').value,
-    date: document.getElementById('input-event-date').value,
-    subtitles: document.getElementById('input-subtitles').value,
-    watermark: document.getElementById('input-watermark').value,
-    objects: state.objects,
-    cameraKeyframes: state.cameraKeyframes,
-    showOblasts: state.showOblasts,
-    cityDisplayMode: state.cityDisplayMode,
-    selectedCities: state.selectedCities,
-  };
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `osint-scenario-${new Date().toISOString().slice(0, 10)}.json`;
-  a.click();
-});
+document.getElementById('btn-export-json').addEventListener('click', exportCurrentProjectJson);
 
 const fileInput = document.getElementById('input-json-file');
 document.getElementById('btn-import-json').addEventListener('click', () => fileInput.click());
@@ -1136,36 +1538,10 @@ fileInput.addEventListener('change', (e) => {
   reader.onload = () => {
     try {
       const data = JSON.parse(String(reader.result));
-      if (Array.isArray(data.objects)) state.objects = data.objects;
-      if (Array.isArray(data.cameraKeyframes)) state.cameraKeyframes = data.cameraKeyframes;
-      if (typeof data.showOblasts === 'boolean') state.showOblasts = data.showOblasts;
-      if (['all', 'selected', 'none'].includes(data.cityDisplayMode)) {
-        state.cityDisplayMode = data.cityDisplayMode;
-      }
-      if (Array.isArray(data.selectedCities)) state.selectedCities = data.selectedCities;
-      if (data.title) {
-        document.getElementById('input-event-title').value = data.title;
-        document.getElementById('hud-title').textContent = data.title;
-      }
-      if (data.date) {
-        document.getElementById('input-event-date').value = data.date;
-        document.getElementById('hud-date').textContent = data.date;
-      }
-      if (data.subtitles) {
-        document.getElementById('input-subtitles').value = data.subtitles;
-        document.getElementById('hud-subtitles').textContent = data.subtitles;
-      }
-      if (data.watermark) {
-        document.getElementById('input-watermark').value = data.watermark;
-        document.getElementById('hud-watermark').textContent = data.watermark;
-      }
-      state.selectedId = null;
-      selectObject(null);
-      rebuildLists();
-      renderCameraKeyframes();
-      syncMapLayers();
-      renderCityChips();
-      renderFrame();
+      applyProjectData(data, { resetTime: true });
+      state.isDirty = false;
+      autoSaveProject();
+      showToast('Проєкт імпортовано з .json');
     } catch (err) {
       alert('Помилка читання JSON: ' + err.message);
     }
@@ -1175,6 +1551,25 @@ fileInput.addEventListener('change', (e) => {
 });
 
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (modalNewProject?.classList.contains('open')) {
+      closeModal(modalNewProject);
+      return;
+    }
+    if (modalProjects?.classList.contains('open')) {
+      closeModal(modalProjects);
+      return;
+    }
+    if (state.drawingType) {
+      cancelDrawing();
+      return;
+    }
+    if (state.previewMode) {
+      setPreview(false);
+      return;
+    }
+  }
+
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
     e.preventDefault();
@@ -1192,16 +1587,19 @@ document.addEventListener('keydown', (e) => {
   } else if (e.key === 'Enter' && state.drawingType) {
     e.preventDefault();
     finishDrawing();
-  } else if (e.key === 'Escape') {
-    if (state.drawingType) cancelDrawing();
-    else if (state.previewMode) setPreview(false);
   }
 });
 
-loadAutoState();
-rebuildLists();
-renderCameraKeyframes();
-syncMapLayers();
-renderCityChips();
-selectObject(state.objects[1]?.id || null);
-renderFrame();
+// Ініціалізація при старті (відновлення з localStorage або завантаження демо-сценарію)
+document.addEventListener('DOMContentLoaded', () => {
+  const restored = loadAutoSaveIfExists();
+  if (!restored) {
+    syncHudInputsFromState();
+    syncMapLayers();
+    renderCityChips();
+    rebuildLists();
+    renderCameraKeyframes();
+    selectObject(projectState.objects[1]?.id || null);
+    renderFrame();
+  }
+});
