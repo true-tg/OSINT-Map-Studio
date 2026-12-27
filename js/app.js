@@ -1,15 +1,16 @@
 /**
- * app.js — Повноцінне ядро OSINT Map Studio без заглушок.
+ * app.js — Повноцінне ядро OSINT Map Studio.
  * Включає: редагування вузлів (Drag & Drop), Snapping, дублювання хвиль (Ctrl+D),
- * пресети «Старт з...», 2D/3D режим, кейфрейми камери (K) та експорт відео (MediaRecorder).
+ * пресети «Старт з...», 2D/3D режим, кейфрейми камери (K), експорт відео (MediaRecorder)
+ * та панель керування шарами «ШАРИ КАРТИ» (межі областей, 25 міст, авто-фільтр цілей).
  */
 
-import { MapEngine, SNAP_POINTS } from './mapEngine.js';
+import { MapEngine, SNAP_POINTS, UKRAINE_CITIES } from './mapEngine.js';
 import { SimulationRenderer, OBJECT_STYLES } from './renderer.js';
 
 const START_MIN = 1367; // 22:47
 const END_MIN = 1410;   // 23:30
-const AUTOSAVE_KEY = 'osint_map_studio_state_v2';
+const AUTOSAVE_KEY = 'osint_map_studio_state_v3';
 
 const LAUNCH_PRESETS = [
   { id: 'olenya', name: 'АЕ «Оленья»', coords: [33.4658, 68.1511] },
@@ -95,6 +96,11 @@ const state = {
   snapTarget: null,
   dupOffsetMin: 10,
   isExporting: false,
+  // Стан панелі шарів карти
+  showOblasts: true,
+  cityDisplayMode: 'all', // 'all' | 'selected' | 'none'
+  selectedCities: ['Київ'],
+  citySearchQuery: '',
 };
 
 // Елементи інтерфейсу
@@ -118,6 +124,12 @@ const exportOverlay = document.getElementById('export-overlay');
 const exportStatusText = document.getElementById('export-status-text');
 const exportProgressFill = document.getElementById('export-progress-fill');
 
+// Елементи панелі шарів карти
+const toggleOblastsEl = document.getElementById('toggle-oblasts-layer');
+const cityModeBtns = document.querySelectorAll('#city-mode-control .seg-btn');
+const cityChipsGrid = document.getElementById('city-chips-grid');
+const citySearchInput = document.getElementById('input-city-search');
+
 const mapEngine = new MapEngine('map');
 mapEngine.init();
 const renderer = new SimulationRenderer('sim-canvas', mapEngine);
@@ -134,6 +146,17 @@ function formatHHMMSS(min) {
     .join(':');
 }
 
+function haversineKm(c1, c2) {
+  const R = 6371;
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const dLat = toRad(c2[1] - c1[1]);
+  const dLng = toRad(c2[0] - c1[0]);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(c1[1])) * Math.cos(toRad(c2[1])) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
 function saveAutoState() {
   try {
     localStorage.setItem(
@@ -145,6 +168,9 @@ function saveAutoState() {
         watermark: document.getElementById('input-watermark')?.value,
         objects: state.objects,
         cameraKeyframes: state.cameraKeyframes,
+        showOblasts: state.showOblasts,
+        cityDisplayMode: state.cityDisplayMode,
+        selectedCities: state.selectedCities,
       })
     );
   } catch (e) {
@@ -159,6 +185,11 @@ function loadAutoState() {
     const data = JSON.parse(raw);
     if (Array.isArray(data.objects)) state.objects = data.objects;
     if (Array.isArray(data.cameraKeyframes)) state.cameraKeyframes = data.cameraKeyframes;
+    if (typeof data.showOblasts === 'boolean') state.showOblasts = data.showOblasts;
+    if (['all', 'selected', 'none'].includes(data.cityDisplayMode)) {
+      state.cityDisplayMode = data.cityDisplayMode;
+    }
+    if (Array.isArray(data.selectedCities)) state.selectedCities = data.selectedCities;
     if (data.title) {
       document.getElementById('input-event-title').value = data.title;
       document.getElementById('hud-title').textContent = data.title;
@@ -178,6 +209,66 @@ function loadAutoState() {
   } catch (e) {
     console.warn('localStorage load failed:', e);
   }
+}
+
+function syncMapLayers() {
+  if (toggleOblastsEl) toggleOblastsEl.checked = state.showOblasts;
+  cityModeBtns.forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.mode === state.cityDisplayMode);
+  });
+  mapEngine.applyLayerSettings({
+    showOblasts: state.showOblasts,
+    cityDisplayMode: state.cityDisplayMode,
+    selectedCities: state.selectedCities,
+  });
+}
+
+function renderCityChips() {
+  if (!cityChipsGrid) return;
+  const q = state.citySearchQuery.trim().toLowerCase();
+  const filtered = UKRAINE_CITIES.filter((c) => c.name.toLowerCase().includes(q));
+
+  cityChipsGrid.innerHTML = filtered
+    .map((c) => {
+      const isActive = state.selectedCities.includes(c.name);
+      return `<button type="button" class="city-chip ${isActive ? 'active' : ''}" data-city="${c.name}">${c.name}</button>`;
+    })
+    .join('');
+
+  cityChipsGrid.querySelectorAll('.city-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const name = chip.dataset.city;
+      if (state.selectedCities.includes(name)) {
+        state.selectedCities = state.selectedCities.filter((n) => n !== name);
+      } else {
+        state.selectedCities.push(name);
+      }
+      if (state.cityDisplayMode !== 'selected') {
+        state.cityDisplayMode = 'selected';
+      }
+      syncMapLayers();
+      renderCityChips();
+      saveAutoState();
+    });
+  });
+}
+
+function autoSelectTargetCities() {
+  const matched = new Set();
+  state.objects.forEach((obj) => {
+    if (!obj.waypoints || obj.waypoints.length === 0) return;
+    const endPt = obj.waypoints[obj.waypoints.length - 1];
+    UKRAINE_CITIES.forEach((city) => {
+      if (haversineKm(endPt, city.coords) <= 45) {
+        matched.add(city.name);
+      }
+    });
+  });
+  state.selectedCities = Array.from(matched);
+  state.cityDisplayMode = 'selected';
+  syncMapLayers();
+  renderCityChips();
+  saveAutoState();
 }
 
 function findSnapPoint(x, y, threshold = 18) {
@@ -891,6 +982,44 @@ setTimeout(() => {
   });
 }, 250);
 
+// Обробники панелі «Шари карти»
+toggleOblastsEl?.addEventListener('change', (e) => {
+  state.showOblasts = e.target.checked;
+  syncMapLayers();
+  saveAutoState();
+});
+
+cityModeBtns.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    state.cityDisplayMode = btn.dataset.mode;
+    syncMapLayers();
+    saveAutoState();
+  });
+});
+
+document.getElementById('btn-auto-target-cities')?.addEventListener('click', autoSelectTargetCities);
+
+citySearchInput?.addEventListener('input', (e) => {
+  state.citySearchQuery = e.target.value;
+  renderCityChips();
+});
+
+document.getElementById('btn-cities-select-all')?.addEventListener('click', () => {
+  state.selectedCities = UKRAINE_CITIES.map((c) => c.name);
+  state.cityDisplayMode = 'selected';
+  syncMapLayers();
+  renderCityChips();
+  saveAutoState();
+});
+
+document.getElementById('btn-cities-clear')?.addEventListener('click', () => {
+  state.selectedCities = [];
+  state.cityDisplayMode = 'selected';
+  syncMapLayers();
+  renderCityChips();
+  saveAutoState();
+});
+
 // Кнопки панелей
 document.querySelectorAll('.asset-btn').forEach((btn) => {
   btn.addEventListener('click', () => startDrawing(btn.dataset.type));
@@ -987,6 +1116,9 @@ document.getElementById('btn-export-json').addEventListener('click', () => {
     watermark: document.getElementById('input-watermark').value,
     objects: state.objects,
     cameraKeyframes: state.cameraKeyframes,
+    showOblasts: state.showOblasts,
+    cityDisplayMode: state.cityDisplayMode,
+    selectedCities: state.selectedCities,
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
@@ -1006,6 +1138,11 @@ fileInput.addEventListener('change', (e) => {
       const data = JSON.parse(String(reader.result));
       if (Array.isArray(data.objects)) state.objects = data.objects;
       if (Array.isArray(data.cameraKeyframes)) state.cameraKeyframes = data.cameraKeyframes;
+      if (typeof data.showOblasts === 'boolean') state.showOblasts = data.showOblasts;
+      if (['all', 'selected', 'none'].includes(data.cityDisplayMode)) {
+        state.cityDisplayMode = data.cityDisplayMode;
+      }
+      if (Array.isArray(data.selectedCities)) state.selectedCities = data.selectedCities;
       if (data.title) {
         document.getElementById('input-event-title').value = data.title;
         document.getElementById('hud-title').textContent = data.title;
@@ -1026,6 +1163,8 @@ fileInput.addEventListener('change', (e) => {
       selectObject(null);
       rebuildLists();
       renderCameraKeyframes();
+      syncMapLayers();
+      renderCityChips();
       renderFrame();
     } catch (err) {
       alert('Помилка читання JSON: ' + err.message);
@@ -1062,5 +1201,7 @@ document.addEventListener('keydown', (e) => {
 loadAutoState();
 rebuildLists();
 renderCameraKeyframes();
+syncMapLayers();
+renderCityChips();
 selectObject(state.objects[1]?.id || null);
 renderFrame();
