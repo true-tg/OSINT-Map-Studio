@@ -24,11 +24,14 @@
           <button type="button" class="aspect-btn active" data-aspect="16:9">16:9</button>
           <button type="button" class="aspect-btn" data-aspect="9:16">9:16</button>
         </div>
+        <span id="autosave-status" class="autosave-status" title="Локальне автозбереження в браузері">● Збережено в браузері</span>
       </div>
 
       <div class="header-right">
         <button type="button" id="btn-toggle-3d" class="header-btn" title="Перемкнути 2D / 3D перспективу">2D / 3D</button>
         <button type="button" id="btn-toggle-snap" class="header-btn snap-active" title="Примагнічування до міст та аеродромів">🧲 Магніт</button>
+        <button type="button" id="btn-open-projects" class="header-btn" title="Локальні чернетки у браузері (до 5 слотів)">📁 Проєкти</button>
+        <button type="button" id="btn-new-project" class="header-btn accent-new" title="Створити новий проєкт">+ Новий проєкт</button>
         <button type="button" id="btn-export-json" class="header-btn">↓ JSON</button>
         <button type="button" id="btn-import-json" class="header-btn">↑ JSON</button>
         <input type="file" id="input-json-file" accept=".json,application/json" hidden />
@@ -136,7 +139,7 @@
         </div>
       </div>
 
-      <!-- Нова секція: Шари карти (Layers) -->
+      <!-- Секція: Шари карти (Layers) -->
       <div class="panel-section layers-section">
         <div class="panel-title">ШАРИ КАРТИ</div>
 
@@ -180,7 +183,7 @@
           <span id="timeline-time-readout" class="time-readout">22:47:00</span>
         </div>
 
-        <input type="range" id="timeline-scrubber" class="timeline-scrubber" min="1367" max="1410" step="0.1" value="1367" />
+        <input type="range" id="timeline-scrubber" class="timeline-scrubber" min="0" max="43" step="0.1" value="0" />
 
         <div class="speed-group">
           <button type="button" id="btn-add-keyframe" class="header-btn kf-btn" title="Додати кадр камери (K)">+ Кадр камери</button>
@@ -199,6 +202,97 @@
       <div id="timeline-tracks" class="timeline-tracks"></div>
     </footer>
   </div>
+
+  <!-- Модальне вікно: Новий проєкт -->
+  <div id="modal-new-project" class="studio-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="new-proj-title">
+    <div class="studio-modal">
+      <div class="modal-header">
+        <span id="new-proj-title">Новий проєкт</span>
+        <button type="button" class="modal-close-btn" data-close-modal="modal-new-project">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="new-proj-dirty-banner" class="dirty-banner" style="display:none;">
+          <span>⚠ У поточному проєкті є незбережені зміни.</span>
+          <button type="button" id="btn-dirty-export-json" class="dirty-export-btn">Завантажити .json перед очищенням</button>
+        </div>
+
+        <div class="form-group">
+          <label for="np-event-title">Назва події</label>
+          <input type="text" id="np-event-title" class="studio-input" placeholder="Наприклад: Комбінований удар по Україні" />
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="np-event-date">Дата події</label>
+            <input type="text" id="np-event-date" class="studio-input" />
+          </div>
+          <div class="form-group">
+            <label for="np-start-time">Час старту симуляції</label>
+            <input type="time" id="np-start-time" class="studio-input mono-input" value="02:00" />
+          </div>
+        </div>
+
+        <div class="intro-word-box">
+          <label class="layer-toggle-row" for="np-use-intro-word">
+            <span>Починати зі слова замість цифр</span>
+            <input type="checkbox" id="np-use-intro-word" />
+          </label>
+          <div id="np-intro-word-row" class="form-row" style="margin-top:8px; display:none;">
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="np-intro-word">Слово (напр. Увечері / Вночі)</label>
+              <input type="text" id="np-intro-word" class="studio-input" value="Вночі" placeholder="Вночі" />
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="np-intro-minutes">Тривалість показу (хв)</label>
+              <input type="number" id="np-intro-minutes" class="studio-input mono-input" min="1" max="30" value="3" />
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group" style="margin-bottom:0;">
+          <label>Стартовий пресет</label>
+          <div class="preset-cards">
+            <label class="preset-card active">
+              <input type="radio" name="np-preset" value="empty" checked />
+              <div class="preset-card-title">Чистий аркуш (порожня карта)</div>
+              <div class="preset-card-desc">Очищує об'єкти, скидає таймлайн і центрує камеру на Україні.</div>
+            </label>
+            <label class="preset-card">
+              <input type="radio" name="np-preset" value="demo" />
+              <div class="preset-card-title">Демо-сценарій</div>
+              <div class="preset-card-desc">Завантажує базовий набір траєкторій для швидкого тестування.</div>
+            </label>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="header-btn" data-close-modal="modal-new-project">Скасувати</button>
+        <button type="button" id="btn-confirm-new-project" class="header-btn primary">Створити проєкт</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модальне вікно: Локальні слоти чернеток («Проєкти») -->
+  <div id="modal-projects" class="studio-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="projects-modal-title">
+    <div class="studio-modal">
+      <div class="modal-header">
+        <span id="projects-modal-title">📁 Локальні чернетки (до 5 слотів)</span>
+        <button type="button" class="modal-close-btn" data-close-modal="modal-projects">✕</button>
+      </div>
+      <div class="modal-body">
+        <button type="button" id="btn-save-draft-slot" class="header-btn primary" style="width:100%; padding:8px;">
+          + Зберегти поточний як чернетку
+        </button>
+        <div id="draft-slots-list" class="draft-slots-list"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="header-btn" data-close-modal="modal-projects">Закрити</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Компактне сповіщення (Toast) -->
+  <div id="studio-toast" class="studio-toast"></div>
 
   <!-- Прихований композитний канвас для запису відео -->
   <canvas id="export-canvas" style="display:none;"></canvas>
